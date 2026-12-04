@@ -1,0 +1,8 @@
+DUM_MIP
+viewer/data
+viewer/crawl-viewer
+**/__pycache__
+**/.DS_Store
+.git
+.claude
+.env

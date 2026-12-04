@@ -234,13 +234,37 @@ func sessionUser(r *http.Request) *user {
 	return u
 }
 
+// stdin dùng chung cho mọi lần hỏi mật khẩu (tạo mới mỗi lần sẽ làm mất dòng đã đọc sẵn).
+var stdin = bufio.NewReader(os.Stdin)
+
+// trustProxy: tin header của reverse proxy gửi từ mạng nội bộ (Docker, LAN), không chỉ từ 127.0.0.1.
+var trustProxy bool
+
+// clientIP lấy địa chỉ thật của người dùng. Chỉ đọc header khi yêu cầu đến từ proxy tin cậy,
+// và lấy địa chỉ CUỐI trong X-Forwarded-For (do proxy của mình thêm vào, không giả mạo được).
 func clientIP(r *http.Request) string {
 	h, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if f := r.Header.Get("X-Forwarded-For"); f != "" && net.ParseIP(h).IsLoopback() {
-		return strings.TrimSpace(strings.Split(f, ",")[0])
+	ip := net.ParseIP(h)
+	if ip == nil || !(ip.IsLoopback() || (trustProxy && ip.IsPrivate())) {
+		return h
+	}
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		parts := strings.Split(f, ",")
+		if v := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(v) != nil {
+			return v
+		}
 	}
 	return h
 }
+
+// Giới hạn chung cho mọi địa chỉ: chặn dò mật khẩu bằng nhiều IP khác nhau.
+var globalFails struct {
+	start time.Time
+	n     int
+	until time.Time
+}
+
+const globalFailMax = 60 // số lần sai tối đa trong 15 phút trên toàn hệ thống
 
 // sameOrigin chặn yêu cầu thay đổi dữ liệu gửi từ website khác (CSRF).
 func sameOrigin(r *http.Request) bool {
@@ -254,7 +278,7 @@ func sameOrigin(r *http.Request) bool {
 
 /* ---------- middleware & API ---------- */
 
-var publicPaths = map[string]bool{"/login": true, "/app.css": true, "/login.js": true, "/api/login": true, "/api/setup": true, "/api/me": true}
+var publicPaths = map[string]bool{"/login": true, "/app.css": true, "/login.js": true, "/favicon.ico": true, "/logo-mark.png": true, "/site.webmanifest": true, "/robots.txt": true, "/api/login": true, "/api/setup": true, "/api/me": true}
 
 func requireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -318,6 +342,12 @@ func authRoutes(mux *http.ServeMux) {
 		}
 		ip := clientIP(r)
 		failMu.Lock()
+		if time.Now().Before(globalFails.until) {
+			wait := time.Until(globalFails.until).Round(time.Second)
+			failMu.Unlock()
+			writeJSON(w, 429, M{"error": fmt.Sprintf("Có quá nhiều lần nhập sai, đăng nhập tạm khoá; thử lại sau %v", wait)})
+			return
+		}
 		fi := fails[ip]
 		if fi != nil && time.Now().Before(fi.until) {
 			wait := time.Until(fi.until).Round(time.Second)
@@ -337,6 +367,20 @@ func authRoutes(mux *http.ServeMux) {
 			fi.n++
 			if fi.n >= 5 {
 				fi.until = time.Now().Add(time.Duration(fi.n-4) * time.Minute)
+			}
+			now := time.Now()
+			if now.Sub(globalFails.start) > 15*time.Minute {
+				globalFails.start, globalFails.n = now, 0
+			}
+			if globalFails.n++; globalFails.n >= globalFailMax {
+				globalFails.until, globalFails.n = now.Add(5*time.Minute), 0
+			}
+			if len(fails) > 10000 { // dọn bớt để bộ nhớ không phình
+				for k, v := range fails {
+					if now.After(v.until) {
+						delete(fails, k)
+					}
+				}
 			}
 			failMu.Unlock()
 			writeJSON(w, http.StatusUnauthorized, M{"error": "Mật khẩu không đúng"})
@@ -418,7 +462,7 @@ func readPassword(prompt string) string {
 	fmt.Fprint(os.Stderr, prompt)
 	exec.Command("stty", "-echo").Run()
 	defer func() { exec.Command("stty", "echo").Run(); fmt.Fprintln(os.Stderr) }()
-	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	s, _ := stdin.ReadString('\n')
 	return strings.TrimRight(s, "\r\n")
 }
 

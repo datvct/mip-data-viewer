@@ -1,0 +1,37 @@
+# Chạy:  ./deploy.sh        (hoặc: docker compose up -d --build)
+# Có tên miền + HTTPS:  đặt DOMAIN trong file .env rồi chạy ./deploy.sh (tự bật Caddy).
+services:
+  viewer:
+    build: .
+    image: crawl-viewer
+    restart: unless-stopped
+    environment:
+      # chỉ dùng ở lần chạy đầu (chưa có mật khẩu); lấy từ .env hoặc deploy.sh
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 1 = đứng sau Caddy, tin X-Forwarded-For do Caddy thêm vào (deploy.sh tự đặt khi có DOMAIN)
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+    volumes:
+      - ./viewer/data:/app/viewer/data   # db đã nạp, groups.json, mật khẩu
+      - ./DUM_MIP:/app/DUM_MIP            # file dump (mục Nạp dữ liệu lưu vào đây)
+    ports:
+      # Có Caddy (HTTPS) thì chỉ mở cho máy chủ: BIND=127.0.0.1 (deploy.sh tự đặt)
+      - "${BIND:-0.0.0.0}:${PORT:-8765}:8765"
+
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [viewer]
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

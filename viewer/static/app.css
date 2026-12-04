@@ -571,3 +571,4 @@ h3.sec { font-size: 16px; margin: 22px 0 10px; font-weight: 600; }
 .ov-rows .nbar { width: 96px; }
 .ov-rows .sub { max-width: 40ch; }
 .crawlmini { width: 100%; }
+.brand img { width: 28px; height: 28px; flex: none; }

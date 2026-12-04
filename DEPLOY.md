@@ -1,0 +1,65 @@
+# Deploy website xem dữ liệu crawl bằng Docker
+
+Máy chủ chỉ cần cài **Docker** (có sẵn `docker compose`) và **git**. Không cần cài Go hay Python.
+
+## Lần đầu
+
+```bash
+git clone <địa-chỉ-repo> db-crawl
+cd db-crawl
+cp .env.example .env        # sửa .env: điền DOMAIN nếu có tên miền (để trống = dùng trong mạng LAN)
+```
+
+Chuyển dữ liệu từ máy cũ lên (dữ liệu không nằm trong git):
+
+```bash
+# chạy trên máy cũ
+rsync -avP viewer/data/sites/ user@server:db-crawl/viewer/data/sites/   # db đã nạp (~11 GB)
+rsync -avP DUM_MIP/           user@server:db-crawl/DUM_MIP/             # file dump (~6 GB), để nạp lại khi cần
+```
+
+Rồi trên máy chủ:
+
+```bash
+./deploy.sh
+```
+
+Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
+
+- có tên miền: `https://<DOMAIN>` (Caddy tự lấy chứng chỉ HTTPS; tên miền phải trỏ về IP máy chủ, mở cổng 80 và 443)
+- không có tên miền: `http://<IP-máy-chủ>:8765`
+
+Đăng nhập bằng mật khẩu quản trị → menu góc phải → **Đổi mật khẩu** để bật **mật khẩu xem** cho nhân viên.
+
+## Cập nhật code
+
+```bash
+./deploy.sh      # git pull + build lại; dữ liệu và mật khẩu giữ nguyên
+```
+
+## Lệnh hay dùng
+
+```bash
+docker compose logs -f viewer                                   # xem log
+docker compose restart viewer                                   # khởi động lại
+docker compose exec -it viewer ./crawl-viewer password admin    # đặt lại mật khẩu quản trị (khi quên)
+docker compose exec -it viewer ./crawl-viewer password viewer   # đặt mật khẩu xem
+docker compose down                                             # dừng hẳn
+```
+
+## Dữ liệu nằm ở đâu
+
+| Trên máy chủ | Nội dung |
+|---|---|
+| `viewer/data/sites/*.db` | dữ liệu đã nạp, website đọc từ đây |
+| `viewer/data/groups.json` | nhóm ngành đang dùng (mục Nạp dữ liệu sửa file này) |
+| `viewer/data/users.json`, `.session-secret` | mật khẩu (đã băm) và khoá đăng nhập |
+| `DUM_MIP/<site>/` | file dump; dump tải lên ở mục Nạp dữ liệu cũng lưu vào đây |
+
+Sao lưu: chép `viewer/data/` (và `DUM_MIP/` nếu muốn nạp lại được).
+
+**Lưu ý về nhóm ngành:** lần chạy đầu, `viewer/groups.json` trong code được chép sang `viewer/data/groups.json`, từ đó website dùng bản trong `data/`. Nếu sửa `viewer/groups.json` trong code và muốn áp dụng lên máy chủ: chép đè `viewer/data/groups.json` rồi `docker compose restart viewer`.
+
+## Dung lượng
+
+Cần trống ít nhất ~25 GB: ~11 GB db, ~6 GB dump, cộng chỗ để nạp dump mới (mục Nạp dữ liệu tự kiểm tra và báo nếu thiếu chỗ).

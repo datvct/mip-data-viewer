@@ -13,3 +13,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .claude/settings.local.json
+
+# Cấu hình Docker riêng của từng máy (có mật khẩu)
+.env

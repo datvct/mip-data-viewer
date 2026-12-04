@@ -1138,3 +1138,15 @@ $('#themeBtn').addEventListener('click', () => {
 try { const t = localStorage.getItem('theme-v2'); if (t) document.documentElement.dataset.theme = t; } catch {}
 window.addEventListener('hashchange', () => render());
 render();
+
+/* ---------- tên tab trình duyệt theo trang đang xem ---------- */
+{
+  const BASE_TITLE = 'Dữ liệu crawl';
+  const setTitle = () => {
+    const h = view.querySelector('h1');
+    const t = h ? h.textContent.trim() : '';
+    const nt = t && t !== 'Tổng quan dữ liệu' ? `${t} · ${BASE_TITLE}` : BASE_TITLE;
+    if (document.title !== nt) document.title = nt;
+  };
+  new MutationObserver(setTitle).observe(view, { childList: true, subtree: true });
+}

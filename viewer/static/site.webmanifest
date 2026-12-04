@@ -1,0 +1,11 @@
+{
+  "name": "Dữ liệu crawl",
+  "short_name": "Dữ liệu crawl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f9fa",
+  "theme_color": "#00756f",
+  "icons": [
+    { "src": "/logo-mark.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}

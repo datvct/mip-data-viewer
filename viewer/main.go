@@ -17,6 +17,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -879,9 +881,27 @@ func apiFacets(p map[string]string) (any, error) {
 
 var (
 	frameCache  sync.Map // host -> M
-	frameClient = &http.Client{Timeout: 8 * time.Second}
-	frameAncRe  = regexp.MustCompile(`(?i)frame-ancestors\s+([^;]*)`)
+	frameClient = &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{
+		Proxy:       nil,
+		DialContext: (&net.Dialer{Timeout: 6 * time.Second, Control: publicOnly}).DialContext,
+	}}
+	frameAncRe = regexp.MustCompile(`(?i)frame-ancestors\s+([^;]*)`)
 )
+
+// publicOnly chặn kết nối tới địa chỉ nội bộ (127.0.0.1, mạng LAN, metadata đám mây…),
+// kiểm tra sau khi phân giải tên miền và ở mọi lần chuyển hướng, để không bị lợi dụng dò mạng nội bộ.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	h, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(h)
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.ParseIP("100.100.100.200")) || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) {
+		return fmt.Errorf("không kết nối tới địa chỉ nội bộ %s", h)
+	}
+	return nil
+}
 
 // apiFrame cho biết trang gốc có cho phép nhúng vào khung (iframe) hay không,
 // bằng cách đọc header X-Frame-Options / CSP frame-ancestors của website đó.
@@ -982,14 +1002,25 @@ func main() {
 	flag.StringVar(&baseDir, "dir", defBase, "thư mục viewer (chứa groups.json và data/sites)")
 	flag.StringVar(&dumpsDir, "dumps", "", "thư mục DUM_MIP (mặc định: <dir>/../DUM_MIP)")
 	flag.StringVar(&pythonBin, "python", "python3", "lệnh python dùng để chạy importer.py")
+	flag.StringVar(&groupsFile, "groups", "", "file nhóm ngành (mặc định: <dir>/groups.json)")
+	flag.BoolVar(&trustProxy, "trust-proxy", false, "tin header X-Forwarded-For từ proxy trong mạng nội bộ (dùng khi chạy Docker sau Caddy/nginx)")
 	flag.Parse()
 	initAuth()
+	// đặt mật khẩu quản trị lần đầu từ biến môi trường (tiện cho Docker); đã có mật khẩu thì bỏ qua
+	if pw := os.Getenv("ADMIN_PASSWORD"); pw != "" && findUser("admin") == nil {
+		if err := setRolePassword("admin", pw); err != nil {
+			log.Fatalf("ADMIN_PASSWORD: %v", err)
+		}
+		log.Print("Đã đặt mật khẩu quản trị từ biến ADMIN_PASSWORD")
+	}
 	sitesDir = filepath.Join(baseDir, "data", "sites")
 	if dumpsDir == "" {
 		dumpsDir = filepath.Join(baseDir, "..", "DUM_MIP")
 	}
 	dumpsDir, _ = filepath.Abs(dumpsDir)
-	groupsFile = filepath.Join(baseDir, "groups.json")
+	if groupsFile == "" {
+		groupsFile = filepath.Join(baseDir, "groups.json")
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/overview", handle(apiOverview))
@@ -1014,6 +1045,8 @@ func main() {
 			return
 		}
 		w.Header().Set("Cache-Control", "public, max-age=86400")
+		// ảnh lấy từ website khác: không cho chạy script (ảnh SVG có thể chứa script)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox")
 		http.ServeFile(w, r, f)
 	})
 	sub, _ := fs.Sub(staticFS, "static")
