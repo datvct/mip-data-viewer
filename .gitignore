@@ -1,0 +1,15 @@
+# Dữ liệu lớn: chuyển lên server bằng rsync, không đưa vào git
+DUM_MIP/
+viewer/data/
+
+# Mật khẩu và khoá phiên (nằm trong viewer/data/, ghi lại cho chắc)
+users.json
+.session-secret
+
+# File chạy build theo từng máy
+viewer/crawl-viewer
+
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json

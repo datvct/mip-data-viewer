@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đăng nhập · Dữ liệu crawl</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+<script>try { const t = localStorage.getItem('theme-v2'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+</head>
+<body class="login-page">
+<main class="login-box">
+  <div class="brand login-brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 12 17 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/></svg>
+    <span>Dữ liệu crawl</span>
+  </div>
+  <form id="f" class="login-form" autocomplete="on">
+    <h1 id="ttl">Đăng nhập</h1>
+    <p class="muted" id="sub">Website nội bộ. Nhập mật khẩu được cấp; máy này sẽ nhớ đăng nhập trong 7 ngày.</p>
+    <input type="text" name="username" value="crawl-viewer" autocomplete="username" hidden>
+    <label>Mật khẩu<input id="pw" name="password" type="password" autocomplete="current-password" required autofocus></label>
+    <label id="pw2wrap" hidden>Nhập lại mật khẩu<input id="pw2" type="password" autocomplete="new-password"></label>
+    <p class="err" id="err" role="alert"></p>
+    <button class="btn primary" id="go">Đăng nhập</button>
+  </form>
+  <div class="login-note" id="note" hidden></div>
+</main>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+let setup = false;
+const post = (u, body) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Lỗi ' + r.status); return d; });
+fetch('/api/me').then((r) => r.json().then((d) => [r.ok, d])).then(([ok, d]) => {
+  if (ok) { location.replace('/'); return; }
+  if (!d.setup) return;
+  if (!d.setup_here) {
+    $('#f').hidden = true;
+    $('#note').hidden = false;
+    $('#note').innerHTML = '<h1>Chưa đặt mật khẩu</h1><p>Người quản trị cần đặt mật khẩu trước. Trên máy chủ, mở website bằng <b>http://localhost</b> hoặc chạy lệnh:</p><pre class="raw">./crawl-viewer password admin</pre>';
+    return;
+  }
+  setup = true;
+  $('#ttl').textContent = 'Đặt mật khẩu quản trị';
+  $('#sub').textContent = 'Website chưa có mật khẩu. Đặt mật khẩu quản trị (ít nhất 8 ký tự); sau đó vào mục “Đổi mật khẩu” để đặt thêm mật khẩu xem cho nhân viên.';
+  $('#pw').autocomplete = 'new-password';
+  $('#pw2wrap').hidden = false; $('#pw2').required = true;
+  $('#go').textContent = 'Lưu mật khẩu và vào website';
+});
+$('#f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#err').textContent = '';
+  if (setup && $('#pw').value !== $('#pw2').value) { $('#err').textContent = 'Hai lần nhập mật khẩu không khớp.'; return; }
+  $('#go').disabled = true;
+  try {
+    await post(setup ? '/api/setup' : '/api/login', { password: $('#pw').value });
+    // trình duyệt giữ phần #… khi bị chuyển sang /login: quay lại đúng trang đang mở
+    const back = sessionStorage.getItem('after-login') || '/' + location.hash;
+    sessionStorage.removeItem('after-login');
+    location.replace(/^\/(?![\/\\])/.test(back) ? back : '/');
+  } catch (err) {
+    $('#err').textContent = err.message;
+    $('#pw').select();
+  } finally { $('#go').disabled = false; }
+});
+</script>
+</body>
+</html>

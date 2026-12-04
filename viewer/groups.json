@@ -1,0 +1,171 @@
+{
+  "_help": "Danh sách nhóm ngành hiển thị trên website. 'site' = tên dump (tên thư mục trong DUM_MIP (dump .sql.gz hoặc products.jsonl)); null nếu chưa cào. 'filter' (tuỳ chọn) = từ khoá lọc trong tên/danh mục/đường dẫn, cú pháp FTS5 (vd: \"khi OR gas\"). Site đã nạp mà không có trong file này sẽ tự vào nhóm 'Chưa xếp nhóm'.",
+  "groups": [
+    {
+      "name": "1. HVAC – BMS",
+      "members": [
+        {
+          "unit": "Sensors VN (cửa hàng)",
+          "url": "https://cambien.com.vn",
+          "site": "cambien.com.vn"
+        },
+        {
+          "unit": "Sensors VN (bài viết)",
+          "url": "https://sensors.vn",
+          "site": "sensors.vn"
+        },
+        {
+          "unit": "PNTech",
+          "url": "https://pntech.vn",
+          "site": "pntech.vn"
+        },
+        {
+          "unit": "TTech",
+          "url": "https://store.ttech.vn",
+          "site": "store.ttech.vn"
+        },
+        {
+          "unit": "BAA",
+          "url": "https://baa.vn",
+          "site": "baa.vn"
+        }
+      ]
+    },
+    {
+      "name": "2. Khí gas & an toàn",
+      "members": [
+        {
+          "unit": "Sensors VN (mảng khí)",
+          "url": "https://cambien.com.vn/cam-bien-khi-gas",
+          "site": "cambien.com.vn",
+          "filter": "khi OR gas",
+          "note": "Lọc các trang có chữ “khí” hoặc “gas” trong tên, danh mục hoặc đường dẫn"
+        },
+        {
+          "unit": "PNTech",
+          "url": "https://pntech.vn",
+          "site": "pntech.vn"
+        },
+        {
+          "unit": "Emin",
+          "url": "https://emin.vn",
+          "site": "emin.vn"
+        },
+        {
+          "unit": "TTech (parts)",
+          "url": "https://parts.ttech.vn",
+          "site": "parts.ttech.vn"
+        },
+        {
+          "unit": "Semiki",
+          "url": "https://semiki.com",
+          "site": "semiki.com"
+        },
+        {
+          "unit": "Dräger Việt Nam (hãng)",
+          "url": "https://www.draeger.com/vi_vn",
+          "site": "shop.draeger.com",
+          "note": "Dữ liệu được cào từ shop.draeger.com"
+        }
+      ]
+    },
+    {
+      "name": "3. Môi trường & quan trắc",
+      "members": [
+        {
+          "unit": "Reecotech",
+          "url": "https://reecotech.com.vn/",
+          "site": "reecotech.com.vn"
+        }
+      ]
+    },
+    {
+      "name": "4. Thiết bị đo lường",
+      "members": [
+        {
+          "unit": "Lidinco",
+          "url": "https://lidinco.com",
+          "site": "lidinco.com"
+        },
+        {
+          "unit": "Emin",
+          "url": "https://emin.vn",
+          "site": "emin.vn"
+        },
+        {
+          "unit": "Vinacomm",
+          "url": "https://www.vinacomm.vn",
+          "site": "vinacomm.vn"
+        },
+        {
+          "unit": "Inobon",
+          "url": "https://inobon.com.vn",
+          "site": null
+        },
+        {
+          "unit": "Semiki",
+          "url": "https://semiki.com",
+          "site": "semiki.com"
+        },
+        {
+          "unit": "element14 VN",
+          "url": "https://vn.element14.com",
+          "site": null
+        },
+        {
+          "unit": "Rigol VN (hãng)",
+          "url": "https://vn.rigol.com",
+          "site": "rigolshop.vn",
+          "note": "Dữ liệu được cào từ rigolshop.vn"
+        },
+        {
+          "unit": "UNI-T (hãng)",
+          "url": "https://www.uni-trend.com",
+          "site": "meters.uni-trend.com",
+          "note": "Dữ liệu được cào từ meters.uni-trend.com"
+        }
+      ]
+    },
+    {
+      "name": "5. Truyền thông CN, IoT, linh kiện",
+      "members": [
+        {
+          "unit": "BKAII",
+          "url": "https://bkaii.com.vn",
+          "site": "bkaii.com.vn"
+        },
+        {
+          "unit": "Hshop",
+          "url": "https://hshop.vn",
+          "site": null
+        },
+        {
+          "unit": "NSHOP",
+          "url": "https://nshopvn.com",
+          "site": "nshopvn.com"
+        },
+        {
+          "unit": "Advantech Việt Nam (hãng)",
+          "url": "https://www.advantech.com/vi-vn",
+          "site": "advantech.com",
+          "note": "Dữ liệu được cào từ advantech.com (bản tiếng Anh)"
+        }
+      ]
+    },
+    {
+      "name": "6. Thiết bị & giải pháp quan trắc nước",
+      "members": [
+        {
+          "unit": "Horiba – Nhật",
+          "url": "https://horiba.com.vn/",
+          "site": "horiba.com.vn"
+        },
+        {
+          "unit": "Swan – Thuỵ Sĩ",
+          "url": "https://swanvietnam.vn/",
+          "site": "swanvietnam.vn"
+        }
+      ]
+    }
+  ]
+}
