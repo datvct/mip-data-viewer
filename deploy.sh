@@ -18,7 +18,8 @@ mkdir -p viewer/data/sites DUM_MIP
 [ -f .env ] || cp .env.example .env
 
 # đọc .env (chỉ các dòng KEY=VALUE)
-DOMAIN=$(grep -E '^DOMAIN=' .env | tail -1 | cut -d= -f2-)
+DOMAIN=$(grep -E '^DOMAIN=' .env | tail -1 | cut -d= -f2- | sed -E 's#^https?://##; s#/+$##')
+export DOMAIN   # bỏ https:// nếu lỡ điền
 ADMIN_PASSWORD=$(grep -E '^ADMIN_PASSWORD=' .env | tail -1 | cut -d= -f2-)
 
 if [ ! -f viewer/data/users.json ] && [ -z "$ADMIN_PASSWORD" ]; then
@@ -30,7 +31,7 @@ fi
 
 if [ -n "$DOMAIN" ]; then
   echo "== Chạy với HTTPS tại https://$DOMAIN"
-  BIND=127.0.0.1 TRUST_PROXY=1 docker compose --profile https up -d --build
+  BIND=127.0.0.1 VIEWER_PORT=8764 TRUST_PROXY=1 docker compose --profile https up -d --build
 else
   echo "== Chạy không có tên miền (mạng LAN)"
   docker compose up -d --build
@@ -39,7 +40,7 @@ fi
 n=$(ls viewer/data/sites/*.db 2>/dev/null | wc -l | tr -d ' ')
 echo
 PORT=$(grep -E '^PORT=' .env | tail -1 | cut -d= -f2-); PORT=${PORT:-8765}
-if [ -n "$DOMAIN" ]; then echo "Xong. Website: https://$DOMAIN"; else echo "Xong. Website: http://<IP-máy-chủ>:$PORT"; fi
+if [ -n "$DOMAIN" ]; then echo "Xong. Website: https://$DOMAIN  (trong mạng LAN: http://<IP-máy-chủ>:$PORT)"; else echo "Xong. Website: http://<IP-máy-chủ>:$PORT"; fi
 echo "Đang có $n website đã nạp dữ liệu."
 if [ "$n" = "0" ]; then echo "Chưa có dữ liệu: copy viewer/data/sites/*.db từ máy cũ lên, hoặc tải dump lên ở mục Nạp dữ liệu."; fi
 echo "Đặt mật khẩu xem cho nhân viên: đăng nhập quản trị → menu góc phải → Đổi mật khẩu."

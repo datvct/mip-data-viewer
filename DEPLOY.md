@@ -27,7 +27,7 @@ Rồi trên máy chủ:
 Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 
 - có tên miền: `https://<DOMAIN>` (Caddy tự lấy chứng chỉ HTTPS; tên miền phải trỏ về IP máy chủ, mở cổng 80 và 443)
-- không có tên miền: `http://<IP-máy-chủ>:8765`
+- trong mạng LAN (có hay không có tên miền): `http://<IP-máy-chủ>:8765`
 
 Đăng nhập bằng mật khẩu quản trị → menu góc phải → **Đổi mật khẩu** để bật **mật khẩu xem** cho nhân viên.
 

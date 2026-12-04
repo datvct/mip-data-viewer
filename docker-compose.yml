@@ -14,8 +14,9 @@ services:
       - ./viewer/data:/app/viewer/data   # db đã nạp, groups.json, mật khẩu
       - ./DUM_MIP:/app/DUM_MIP            # file dump (mục Nạp dữ liệu lưu vào đây)
     ports:
-      # Có Caddy (HTTPS) thì chỉ mở cho máy chủ: BIND=127.0.0.1 (deploy.sh tự đặt)
-      - "${BIND:-0.0.0.0}:${PORT:-8765}:8765"
+      # Có Caddy (HTTPS): chỉ mở cho chính máy chủ ở cổng 8764 (deploy.sh tự đặt BIND, VIEWER_PORT);
+      # cổng LAN (PORT) khi đó do Caddy mở.
+      - "${BIND:-0.0.0.0}:${VIEWER_PORT:-8765}:8765"
 
   caddy:
     image: caddy:2
@@ -27,6 +28,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "${PORT:-8765}:8765"   # mở bằng IP nội bộ: http://<IP-máy-chủ>:8765
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

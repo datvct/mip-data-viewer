@@ -1,6 +1,7 @@
 # Caddy tự lấy chứng chỉ HTTPS cho tên miền trong biến DOMAIN (file .env).
 # Tên miền phải trỏ (bản ghi A) về IP máy chủ, và mở cổng 80, 443.
-{$DOMAIN} {
+# Ngoài ra mở thêm http://<IP-nội-bộ>:8765 cho máy trong mạng LAN (cũng đi qua Caddy).
+(viewer) {
 	encode gzip
 	request_body {
 		max_size 4GB
@@ -11,4 +12,12 @@
 			write_timeout 30m
 		}
 	}
+}
+
+{$DOMAIN} {
+	import viewer
+}
+
+:8765 {
+	import viewer
 }
