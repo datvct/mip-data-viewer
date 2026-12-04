@@ -19,5 +19,8 @@
 }
 
 :8765 {
+	# chỉ cho máy trong mạng nội bộ; lỡ mở cổng ra Internet cũng không dùng được
+	@notlan not remote_ip private_ranges
+	respond @notlan "Chỉ dùng trong mạng nội bộ. Truy cập qua tên miền HTTPS." 403
 	import viewer
 }
