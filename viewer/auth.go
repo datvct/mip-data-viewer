@@ -257,14 +257,25 @@ func clientIP(r *http.Request) string {
 	return h
 }
 
-// Giới hạn chung cho mọi địa chỉ: chặn dò mật khẩu bằng nhiều IP khác nhau.
+// Theo dõi số lần sai trên toàn hệ thống để phát hiện dò mật khẩu bằng nhiều IP khác nhau.
+// Khi vượt ngưỡng KHÔNG khoá đăng nhập của mọi người (kẻ xấu sẽ lợi dụng để chặn người dùng thật),
+// mà chuyển sang chế độ nghiêm: mỗi IP chỉ được sai 1 lần là bị khoá 15 phút.
 var globalFails struct {
-	start time.Time
-	n     int
-	until time.Time
+	start  time.Time
+	n      int
+	strict time.Time // đến lúc này vẫn ở chế độ nghiêm
 }
 
-const globalFailMax = 60 // số lần sai tối đa trong 15 phút trên toàn hệ thống
+const globalFailMax = 60 // số lần sai trong 15 phút trên toàn hệ thống thì bật chế độ nghiêm
+
+// failKey: IPv6 gom theo dải /64 (một máy thường có cả dải /64, đổi địa chỉ rất dễ).
+func failKey(ip string) string {
+	p := net.ParseIP(ip)
+	if p == nil || p.To4() != nil {
+		return ip
+	}
+	return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
 
 // sameOrigin chặn yêu cầu thay đổi dữ liệu gửi từ website khác (CSRF).
 func sameOrigin(r *http.Request) bool {
@@ -340,14 +351,8 @@ func authRoutes(mux *http.ServeMux) {
 			writeJSON(w, 405, M{"error": "Dùng POST"})
 			return
 		}
-		ip := clientIP(r)
+		ip := failKey(clientIP(r))
 		failMu.Lock()
-		if time.Now().Before(globalFails.until) {
-			wait := time.Until(globalFails.until).Round(time.Second)
-			failMu.Unlock()
-			writeJSON(w, 429, M{"error": fmt.Sprintf("Có quá nhiều lần nhập sai, đăng nhập tạm khoá; thử lại sau %v", wait)})
-			return
-		}
 		fi := fails[ip]
 		if fi != nil && time.Now().Before(fi.until) {
 			wait := time.Until(fi.until).Round(time.Second)
@@ -365,15 +370,18 @@ func authRoutes(mux *http.ServeMux) {
 			}
 			fi := fails[ip]
 			fi.n++
-			if fi.n >= 5 {
-				fi.until = time.Now().Add(time.Duration(fi.n-4) * time.Minute)
-			}
 			now := time.Now()
+			if fi.n >= 5 {
+				fi.until = now.Add(time.Duration(fi.n-4) * time.Minute)
+			}
 			if now.Sub(globalFails.start) > 15*time.Minute {
 				globalFails.start, globalFails.n = now, 0
 			}
 			if globalFails.n++; globalFails.n >= globalFailMax {
-				globalFails.until, globalFails.n = now.Add(5*time.Minute), 0
+				globalFails.strict, globalFails.n = now.Add(30*time.Minute), 0
+			}
+			if now.Before(globalFails.strict) && fi.until.Before(now.Add(15*time.Minute)) {
+				fi.until = now.Add(15 * time.Minute)
 			}
 			if len(fails) > 10000 { // dọn bớt để bộ nhớ không phình
 				for k, v := range fails {
