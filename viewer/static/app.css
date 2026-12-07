@@ -572,3 +572,22 @@ h3.sec { font-size: 16px; margin: 22px 0 10px; font-weight: 600; }
 .ov-rows .sub { max-width: 40ch; }
 .crawlmini { width: 100%; }
 .brand img { width: 28px; height: 28px; flex: none; }
+
+/* ---------- tên + đường dẫn website ở đầu trang duyệt ---------- */
+.titlerow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.titlerow h1 { margin: 0; }
+.btn.sm { height: 30px; padding: 0 10px; font-size: 13px; color: var(--steel); }
+.sitelink { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 16px; font-size: 14px; }
+.sitelink-url { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 12px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-weight: 500; text-decoration: none; }
+.sitelink-url:hover { text-decoration: underline; }
+.sitelink-url svg { width: 15px; height: 15px; flex: none; }
+.sitelink-url span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sitelink .ext { font-size: 12px; }
+.renameform { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(220px, 1.4fr); gap: 10px 14px; align-items: end;
+  max-width: 820px; margin: 0 0 18px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.renameform label { display: grid; gap: 5px; font-size: 13px; color: var(--steel); font-weight: 500; }
+.renameform input { height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14.5px; }
+.renameform input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.renameact { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+@media (max-width: 640px) { .renameform { grid-template-columns: 1fr; } }

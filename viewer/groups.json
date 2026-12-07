@@ -32,7 +32,7 @@
       ]
     },
     {
-      "name": "2. Khí gas & an toàn",
+      "name": "2. Khí gas \u0026 an toàn",
       "members": [
         {
           "unit": "Sensors VN (mảng khí)",
@@ -70,7 +70,7 @@
       ]
     },
     {
-      "name": "3. Môi trường & quan trắc",
+      "name": "3. Môi trường \u0026 quan trắc",
       "members": [
         {
           "unit": "Reecotech",
@@ -153,7 +153,7 @@
       ]
     },
     {
-      "name": "6. Thiết bị & giải pháp quan trắc nước",
+      "name": "6. Thiết bị \u0026 giải pháp quan trắc nước",
       "members": [
         {
           "unit": "Horiba – Nhật",
@@ -167,5 +167,19 @@
         }
       ]
     }
-  ]
+  ],
+  "labels": {
+    "baoanjsc.com.vn": {
+      "unit": "Bảo an Automation",
+      "url": "https://baoanjsc.com.vn"
+    },
+    "hoplongtech.com": {
+      "unit": "Hop Long Tech",
+      "url": "https://hoplongtech.com"
+    },
+    "iaqtongdy.com": {
+      "unit": "IAQ Tong dy",
+      "url": "https://iaqtongdy.com"
+    }
+  }
 }

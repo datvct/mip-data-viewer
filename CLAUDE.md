@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 python3 viewer/importer.py        # import new/changed dumps + harmonize brands across sites
-viewer/build.sh                   # rebuild the Go binary after changing main.go or static/
+viewer/build.sh                   # rebuild the Go binary after changing main.go or static
 viewer/crawl-viewer               # serve on http://localhost:8765 (-host 0.0.0.0 for LAN)
 ```
 

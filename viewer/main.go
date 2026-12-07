@@ -177,6 +177,23 @@ type Group struct {
 	Members []Member `json:"members"`
 }
 
+// Label = tên hiển thị tự đặt cho website chưa xếp nhóm (mục "labels" trong groups.json).
+type Label struct {
+	Unit string `json:"unit,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
+func loadLabels() map[string]Label {
+	out := map[string]Label{}
+	if b, err := os.ReadFile(groupsFile); err == nil {
+		var g struct{ Labels map[string]Label }
+		if json.Unmarshal(b, &g) == nil && g.Labels != nil {
+			out = g.Labels
+		}
+	}
+	return out
+}
+
 func loadGroups() ([]Group, error) {
 	b, err := os.ReadFile(groupsFile)
 	if err != nil {
@@ -643,6 +660,7 @@ func apiOverview(_ map[string]string) (any, error) {
 		out = append(out, M{"name": g.Name, "scope": fmt.Sprintf("group:%d", gi), "members": members})
 	}
 	var extra []M
+	labels := loadLabels()
 	for _, s := range all {
 		if !grouped[s] {
 			st, err := siteSummary(s)
@@ -654,11 +672,18 @@ func apiOverview(_ map[string]string) (any, error) {
 				host = strings.TrimSuffix(s, "-products")
 				unit = host + " (bản sản phẩm đã làm sạch)"
 			}
+			url := "https://" + host
+			if l := labels[s]; l.Unit != "" {
+				unit = l.Unit
+			}
+			if l := labels[s]; l.URL != "" {
+				url = l.URL
+			}
 			full, err := completeness(target{s, "", ""})
 			if err != nil {
 				return nil, err
 			}
-			extra = append(extra, M{"unit": unit, "url": "https://" + host, "site": s, "scope": "site:" + s, "ready": true, "stats": st, "full": full})
+			extra = append(extra, M{"unit": unit, "url": url, "site": s, "scope": "site:" + s, "ready": true, "stats": st, "full": full})
 		}
 	}
 	if len(extra) > 0 {

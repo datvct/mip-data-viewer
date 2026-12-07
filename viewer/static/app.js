@@ -279,6 +279,51 @@ function siteInfoHtml(info, sd) {
     </div></details>`;
 }
 
+// đường dẫn website hiện ngay dưới tên, để biết đang xem website nào
+function siteLinkHtml(info) {
+  const url = info.member?.url;
+  if (!url) return '';
+  let shown = url;
+  try { const u = new URL(url); shown = u.host.replace(/^www\./, '') + decodeURI(u.pathname + u.search).replace(/\/$/, ''); } catch {}
+  return `<div class="sitelink">
+    <a class="sitelink-url" href="${esc(safeUrl(url))}" target="_blank" rel="noopener" title="Mở ${esc(url)} trong tab mới">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1 1M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>${esc(shown)}</span><span class="ext">↗</span></a>
+    <button class="linkbtn" type="button" data-copy="${esc(url)}">Sao chép</button>
+    ${info.member.site && host(url).replace(/^www\./, '') !== info.member.site.replace(/-products$/, '').replace(/^www\./, '') ? `<span class="muted">· dữ liệu: <span class="mono">${esc(info.member.site)}</span></span>` : ''}
+  </div>`;
+}
+
+function canRename(scope, info) {
+  if (state.me?.role !== 'admin') return false;
+  return info.member ? /^(member|site):/.test(info.member.scope) : /^group:\d+$/.test(scope);
+}
+
+function openRename(scope, info) {
+  const box = $('#renameBox');
+  if (box.innerHTML) { box.innerHTML = ''; return; }
+  const target = info.member ? info.member.scope : scope;
+  const isGroup = target.startsWith('group:');
+  box.innerHTML = `<form class="renameform" id="renameForm">
+    <label>${isGroup ? 'Tên nhóm' : 'Tên hiển thị'}<input name="unit" required maxlength="120" value="${esc(info.title)}"></label>
+    ${isGroup ? '' : `<label>Đường dẫn website<input name="url" maxlength="500" placeholder="https://…" value="${esc(info.member?.url || '')}"></label>`}
+    <div class="renameact"><button class="btn primary" type="submit">Lưu</button><button class="btn ghost" type="button" id="renameCancel">Huỷ</button><span class="err" id="renameErr"></span></div>
+  </form>`;
+  const f = $('#renameForm');
+  f.unit.focus(); f.unit.select();
+  $('#renameCancel').addEventListener('click', () => { box.innerHTML = ''; });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+    try {
+      await send('POST', '/api/import/rename', { scope: target, unit: f.unit.value, url: f.url ? f.url.value : '' });
+      state.overview = await api('/api/overview');
+      state.renderedScope = null;
+      render();
+    } catch (err) { $('#renameErr').textContent = err.message; btn.disabled = false; }
+  });
+}
+
 async function renderBrowse(r) {
   const scope = r.scope || 'all';
   const info = scopeInfo(scope);
@@ -289,7 +334,8 @@ async function renderBrowse(r) {
   if (!sameScope) {
     state.facetQ = {}; state.facetOpen = {}; state.catOpen = new Set();
     let head = `<div class="crumbs"><a href="#/">Tổng quan</a>${info.crumbs.map((c) => ` <span>›</span> <a href="#/?scope=${c.scope}">${esc(c.name)}</a>`).join('')}</div>
-      <h1>${esc(info.title)}</h1>`;
+      <div class="titlerow"><h1>${esc(info.title)}</h1>${canRename(scope, info) ? '<button class="btn ghost sm" id="renameBtn" title="Đổi tên hiển thị và đường dẫn website">✎ Đổi tên</button>' : ''}</div>
+      ${siteLinkHtml(info)}<div id="renameBox"></div>`;
     if (info.group && !info.member) head += `<p class="lede">${info.group.members.filter((m) => m.ready).length} website có dữ liệu, ${info.group.members.filter((m) => !m.ready).length} chưa có. Kết quả gộp tất cả website trong nhóm.</p>`;
     view.innerHTML = `${head}<div id="sitebox"></div>
       <div class="browse">
@@ -297,6 +343,10 @@ async function renderBrowse(r) {
         <section class="results-col"><button class="btn ftoggle" id="ftoggle" aria-controls="filters" aria-expanded="false">Bộ lọc</button><div id="activeBar"></div><div id="results"><p class="muted">Đang tải…</p></div></section>
       </div>`;
     $('#clearAll').addEventListener('click', () => go({ scope }));
+    $('#renameBtn')?.addEventListener('click', () => openRename(scope, info));
+    $('.sitelink [data-copy]')?.addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText(e.target.dataset.copy); e.target.textContent = 'Đã sao chép'; } catch { e.target.textContent = 'Không sao chép được'; }
+    });
     $('#ftoggle').addEventListener('click', () => {
       const open = $('#filters').classList.toggle('open');
       $('#ftoggle').setAttribute('aria-expanded', open);

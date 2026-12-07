@@ -363,6 +363,9 @@ def import_dump(dump_path: str, out_dir: str):
     con.executemany('UPDATE content SET dup_of = ?, dup_reason = ?, visible = 0 WHERE id = ?',
                     [(c, why, i) for i, (c, why) in dups.items()])
     con.commit()
+    merged = merge_jsonl(con, dump.parent / 'products.jsonl') if rule.get('merge_jsonl') else None
+    if merged:
+        rid = con.execute('SELECT count(*) FROM content').fetchone()[0]
     quality = {
         'kinds': dict(con.execute('SELECT kind, count(*) FROM content WHERE visible = 1 GROUP BY kind').fetchall()),
         'kinds_all': dict(con.execute('SELECT kind, count(*) FROM content GROUP BY kind').fetchall()),
@@ -385,12 +388,58 @@ def import_dump(dump_path: str, out_dir: str):
         'n_product': quality['kinds'].get('product', 0), 'n_listing': quality['kinds'].get('listing', 0),
         'n_page': quality['kinds'].get('page', 0), 'quality': quality,
     }
+    if merged:
+        meta['merged_jsonl'] = merged
     con.executemany('INSERT INTO meta VALUES (?,?)', [(k, json.dumps(v, ensure_ascii=False)) for k, v in meta.items()])
     con.commit()
     con.execute('VACUUM') if rid < 200000 else None
     con.close()
     os.replace(tmp, final)
     return key, rid, time.time() - t0
+
+
+def url_key(u):
+    u = (u or '').strip().lower().split('#')[0].split('?')[0]
+    return re.sub(r'^https?://(www\.)?', '', u).rstrip('/')
+
+
+def merge_jsonl(con, src: Path):
+    """site_defaults "merge_jsonl": gộp products.jsonl (bản sản phẩm đã làm sạch) vào db của dump cùng thư mục.
+    Trang dump cùng đường dẫn được thay bằng bản đã làm sạch (dữ liệu gốc của dump giữ trong blob, khoá 'dump');
+    sản phẩm không có trong dump được thêm mới. Các trang khác của dump giữ nguyên."""
+    if not src.exists():
+        return None
+    rows, batch = jsonl_rows(src)
+    # trang dump theo đường dẫn: ưu tiên trang đang hiện, rồi trang sản phẩm
+    by_url = {}
+    for i, u, kind, vis in con.execute('SELECT id, url, kind, visible FROM content ORDER BY visible DESC, kind = \'product\' DESC, id'):
+        by_url.setdefault(url_key(u), i)
+    next_id = (con.execute('SELECT max(id) FROM content').fetchone()[0] or 0) + 1
+    replaced, added, cols = 0, 0, None
+    for r in batch:
+        target = by_url.get(url_key(r[2]))
+        blob = json.loads(zlib.decompress(r[BLOB_I]))
+        if target is None:
+            r = (next_id,) + r[1:]
+            next_id += 1
+            added += 1
+            insert_rows(con, [r])
+            continue
+        old = con.execute('SELECT blob FROM body WHERE id = ?', (target,)).fetchone()
+        if old and old[0]:
+            blob['dump'] = json.loads(zlib.decompress(old[0]))
+        r = (target,) + r[1:]
+        r = r[:BLOB_I] + (zlib.compress(json.dumps(blob, ensure_ascii=False).encode('utf-8'), 6),) + r[BLOB_I + 1:]
+        if cols is None:
+            cols = [c[1] for c in con.execute('PRAGMA table_info(content)')]
+        vals = r[:BLOB_I] + r[BLOB_I + 1:CLEAN_I] + r[CLEAN_I + 1:]
+        con.execute(f'UPDATE content SET {", ".join(c + " = ?" for c in cols[1:])} WHERE id = ?', vals[1:] + (target,))
+        con.execute('UPDATE body SET blob = ?, clean = ? WHERE id = ?', (r[BLOB_I], r[CLEAN_I], target))
+        # trang dump khác trỏ "trùng" về trang này vẫn ẩn; trang này luôn hiện
+        replaced += 1
+    con.commit()
+    st = src.stat()
+    return {'file': str(src), 'size': st.st_size, 'mtime': st.st_mtime, 'n': len(rows), 'replaced': replaced, 'added': added}
 
 
 REBUILD = """
@@ -471,18 +520,10 @@ def jsonl_key(d: Path):
     return d.name + ('-products' if list(d.glob('*.dump.sql.gz')) else '')
 
 
-def import_jsonl(src_path: str, out_dir: str):
-    src = Path(src_path)
+def jsonl_rows(src: Path):
+    """Đọc products.jsonl -> (các bản ghi gốc, các dòng content/body theo đúng thứ tự cột của insert_rows)."""
     folder = src.parent
-    key = jsonl_key(folder)
-    final = Path(out_dir) / f'{key}.db'
-    tmp = final.with_suffix('.db.tmp')
-    if tmp.exists():
-        tmp.unlink()
-    t0 = time.time()
     rows = [json.loads(l) for l in open(src, encoding='utf-8') if l.strip()]
-    con = sqlite3.connect(tmp)
-    con.executescript('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA page_size=8192;' + SCHEMA)
     batch = []
     for rid, r in enumerate(rows, 1):
         name = N.clean(r.get('name')) or N.clean(r.get('slug'))
@@ -536,6 +577,21 @@ def import_jsonl(src_path: str, out_dir: str):
                       zlib.compress(blob.encode('utf-8'), 6), lang, None, issues,
                       zlib.compress(json.dumps(clean, ensure_ascii=False).encode('utf-8'), 6), clean_len, len(specs),
                       None, None, 1))
+    return rows, batch
+
+
+def import_jsonl(src_path: str, out_dir: str):
+    src = Path(src_path)
+    folder = src.parent
+    key = jsonl_key(folder)
+    final = Path(out_dir) / f'{key}.db'
+    tmp = final.with_suffix('.db.tmp')
+    if tmp.exists():
+        tmp.unlink()
+    t0 = time.time()
+    rows, batch = jsonl_rows(src)
+    con = sqlite3.connect(tmp)
+    con.executescript('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA page_size=8192;' + SCHEMA)
     insert_rows(con, batch)
     con.commit()
     dups = Q.find_duplicates(con.execute('SELECT id, url, sku, lang, chash, kind, brand FROM content'))
@@ -575,11 +631,21 @@ def is_fresh(dump: Path, db: Path):
         return False
     try:
         con = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
-        m = dict(con.execute("SELECT key, value FROM meta WHERE key IN ('schema','dump_size','dump_mtime')").fetchall())
+        m = dict(con.execute("SELECT key, value FROM meta WHERE key IN ('schema','dump_size','dump_mtime','merged_jsonl')").fetchall())
         con.close()
         st = dump.stat()
-        return (json.loads(m.get('schema', '0')) == SCHEMA_VERSION and json.loads(m['dump_size']) == st.st_size
-                and abs(json.loads(m['dump_mtime']) - st.st_mtime) < 1)
+        ok = (json.loads(m.get('schema', '0')) == SCHEMA_VERSION and json.loads(m['dump_size']) == st.st_size
+              and abs(json.loads(m['dump_mtime']) - st.st_mtime) < 1)
+        # dump gộp kèm products.jsonl: jsonl đổi / mới bật hoặc tắt merge_jsonl thì nạp lại
+        j = dump.parent / 'products.jsonl'
+        want = dump.name.endswith('.dump.sql.gz') and site_rule(site_key(dump)).get('merge_jsonl') and j.exists()
+        had = json.loads(m['merged_jsonl']) if m.get('merged_jsonl') else None
+        if want:
+            js = j.stat()
+            ok = ok and bool(had) and had['size'] == js.st_size and abs(had['mtime'] - js.st_mtime) < 1
+        else:
+            ok = ok and not had
+        return ok
     except Exception:
         return False
 
@@ -608,7 +674,7 @@ def main():
     except Exception:
         sdef = {}
     sources += [(j, jsonl_key(j.parent), import_jsonl) for j in Path(a.dumps).glob('*/products.jsonl')
-                if not sdef.get(j.parent.name, {}).get('dump_only')]
+                if not (sdef.get(j.parent.name, {}).get('dump_only') or sdef.get(j.parent.name, {}).get('merge_jsonl'))]
     sources.sort(key=lambda t: -t[0].stat().st_size)
     if a.status_json:
         out = []

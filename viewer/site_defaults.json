@@ -1,5 +1,5 @@
 {
-  "_help": "Giá trị mặc định theo website. 'brand' được gán cho mọi trang chưa có hãng (dùng cho website của chính hãng sản xuất). 'dump_only': true = chỉ dùng file .dump.sql.gz, bỏ qua products.jsonl cùng thư mục. Sửa xong chạy: python3 viewer/importer.py --harmonize-only 'product_url' (regex, nhóm 'brand') = đường dẫn trang sản phẩm khi crawler không ghi mã/giá; 'listing_url' (regex) = đường dẫn trang danh mục; 'url_brands' = đổi đoạn đường dẫn thành tên hãng; 'ignore_crawler_category' / 'ignore_crawler_sku': true = bỏ danh mục / mã hàng crawler ghi sai. Sửa xong chạy: python3 viewer/importer.py --force --only <site>",
+  "_help": "Giá trị mặc định theo website. 'brand' được gán cho mọi trang chưa có hãng (dùng cho website của chính hãng sản xuất). 'dump_only': true = chỉ dùng file .dump.sql.gz, bỏ qua products.jsonl cùng thư mục. Sửa xong chạy: python3 viewer/importer.py --harmonize-only 'product_url' (regex, nhóm 'brand') = đường dẫn trang sản phẩm khi crawler không ghi mã/giá; 'listing_url' (regex) = đường dẫn trang danh mục; 'url_brands' = đổi đoạn đường dẫn thành tên hãng; 'ignore_crawler_category' / 'ignore_crawler_sku': true = bỏ danh mục / mã hàng crawler ghi sai. Sửa xong chạy: python3 viewer/importer.py --force --only <site> 'merge_jsonl': true = gộp products.jsonl (bản sản phẩm đã làm sạch) vào cùng website của dump: trang trùng đường dẫn được thay bằng bản đã làm sạch, sản phẩm thiếu được thêm vào (sau đó chạy importer.py --only <site> và xoá <site>-products.db cũ).",
   "sites": {
     "swanvietnam.vn": {
       "brand": "Swan"
@@ -14,10 +14,8 @@
       "brand": "HORIBA"
     },
     "iaqtongdy.com": {
-      "brand": "Tongdy"
-    },
-    "iaqtongdy.com-products": {
-      "brand": "Tongdy"
+      "brand": "Tongdy",
+      "merge_jsonl": true
     },
     "lefoo.com": {
       "brand": "Lefoo"

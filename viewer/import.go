@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -195,6 +196,22 @@ func importAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(404, "Không tìm thấy lượt xử lý")
 
+	case "rename":
+		if r.Method != http.MethodPost {
+			fail(405, "Dùng POST")
+			return
+		}
+		var f struct{ Scope, Unit, URL string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&f); err != nil {
+			fail(400, "Dữ liệu không hợp lệ")
+			return
+		}
+		if err := renameScope(f.Scope, f.Unit, f.URL); err != nil {
+			fail(400, err.Error())
+			return
+		}
+		writeJSON(w, 200, M{"ok": true})
+
 	case "run":
 		if r.Method != http.MethodPost {
 			fail(405, "Dùng POST")
@@ -294,6 +311,8 @@ func importAPI(w http.ResponseWriter, r *http.Request) {
 // addToGroup thêm website vào nhóm ngành trong groups.json (giữ nguyên các phần khác của file).
 // Nếu trong nhóm đã có đơn vị chưa có dữ liệu trùng tên miền thì gán vào đơn vị đó.
 func addToGroup(gi int, site, unit string) error {
+	groupsMu.Lock()
+	defer groupsMu.Unlock()
 	b, err := os.ReadFile(groupsFile)
 	if err != nil {
 		return err
@@ -336,6 +355,86 @@ func addToGroup(gi int, site, unit string) error {
 	return saveGroups(doc, groups)
 }
 
+var groupsMu sync.Mutex
+
+// renameScope đổi tên hiển thị (và đường dẫn website) của một nhóm, một đơn vị trong nhóm,
+// hoặc một website chưa xếp nhóm (lưu ở mục "labels" của groups.json).
+func renameScope(scope, unit, url string) error {
+	unit = strings.Join(strings.Fields(unit), " ")
+	url = strings.TrimSpace(url)
+	if unit == "" || len([]rune(unit)) > 120 {
+		return errors.New("Tên phải có từ 1 đến 120 ký tự")
+	}
+	if url != "" {
+		if !strings.Contains(url, "://") {
+			url = "https://" + url
+		}
+		u, err := neturl.Parse(url)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(url) > 500 {
+			return errors.New("Đường dẫn website không hợp lệ (vd: https://hoplongtech.com)")
+		}
+	}
+	groupsMu.Lock()
+	defer groupsMu.Unlock()
+	b, err := os.ReadFile(groupsFile)
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return err
+	}
+	var groups []map[string]any
+	if err := json.Unmarshal(doc["groups"], &groups); err != nil {
+		return err
+	}
+	var gi, mi int
+	switch {
+	case strings.HasPrefix(scope, "member:"):
+		if _, err := fmt.Sscanf(scope, "member:%d:%d", &gi, &mi); err != nil || gi < 0 || gi >= len(groups) {
+			return errors.New("phạm vi không hợp lệ")
+		}
+		ms, _ := groups[gi]["members"].([]any)
+		if mi < 0 || mi >= len(ms) {
+			return errors.New("phạm vi không hợp lệ")
+		}
+		mm, _ := ms[mi].(map[string]any)
+		mm["unit"] = unit
+		if url != "" {
+			mm["url"] = url
+		}
+	case strings.HasPrefix(scope, "group:"):
+		if _, err := fmt.Sscanf(scope, "group:%d", &gi); err != nil || gi < 0 || gi >= len(groups) {
+			return errors.New("phạm vi không hợp lệ")
+		}
+		groups[gi]["name"] = unit
+	case strings.HasPrefix(scope, "site:"):
+		site := scope[5:]
+		known := false
+		for _, s := range availableSites() {
+			known = known || s == site
+		}
+		if !known {
+			return errors.New("Không có website này")
+		}
+		labels := map[string]Label{}
+		if raw, ok := doc["labels"]; ok {
+			json.Unmarshal(raw, &labels)
+		}
+		l := labels[site]
+		l.Unit = unit
+		if url != "" {
+			l.URL = url
+		}
+		labels[site] = l
+		lb, _ := json.Marshal(labels)
+		doc["labels"] = lb
+	default:
+		return errors.New("phạm vi không hợp lệ")
+	}
+	return saveGroups(doc, groups)
+}
+
 func saveGroups(doc map[string]json.RawMessage, groups []map[string]any) error {
 	type member struct {
 		Unit   any `json:"unit"`
@@ -368,8 +467,9 @@ func saveGroups(doc map[string]json.RawMessage, groups []map[string]any) error {
 	type ordered struct {
 		Help   json.RawMessage `json:"_help,omitempty"`
 		Groups json.RawMessage `json:"groups"`
+		Labels json.RawMessage `json:"labels,omitempty"`
 	}
-	if err := enc.Encode(ordered{doc["_help"], doc["groups"]}); err != nil {
+	if err := enc.Encode(ordered{doc["_help"], doc["groups"], doc["labels"]}); err != nil {
 		return err
 	}
 	tmp := groupsFile + ".tmp"
