@@ -328,6 +328,8 @@ h3.sec { font-size: 16px; margin: 22px 0 10px; font-weight: 600; }
 .achip span { color: var(--steel); }
 .achip:hover { border-color: var(--bad); }
 .achip:hover span { color: var(--bad); }
+.kindbar { margin-bottom: 12px; }
+.kindbar button { padding: 7px 16px; font-size: 15px; }
 .resbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 12px; }
 .rescount { flex: 1; font-size: 15px; }
 .rescount b { font-size: 17px; }

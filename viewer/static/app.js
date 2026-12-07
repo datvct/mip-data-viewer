@@ -637,17 +637,21 @@ async function renderResults(r, params) {
   const kind = r.kind ?? 'product';
   const viewMode = r.view || 'grid';
   const multi = d.by_site.length > 1;
-  const noun = kind === 'product' ? 'sản phẩm' : 'trang';
+  const noun = { product: 'sản phẩm', page: 'bài viết', listing: 'trang danh mục' }[kind] || 'trang';
   const pages = Math.ceil(d.total / d.per);
+  // chọn nhanh loại trang ngay trên kết quả (giống mục "Loại trang" ở cột bộ lọc)
+  const kindSeg = [['product', 'Sản phẩm'], ['page', 'Bài viết'], ['listing', 'Danh mục'], ['all', 'Tất cả']];
 
-  let h = `<div class="resbar">
+  let h = `<div class="kindbar seg" role="group" aria-label="Loại trang">${kindSeg.map(([v, t]) =>
+      `<button data-kind="${v}" class="${kind === v ? 'on' : ''}" aria-pressed="${kind === v}">${t}</button>`).join('')}</div>
+    <div class="resbar">
       <div class="rescount"><b>${fmt(d.total)}</b> ${noun}${pages > 1 ? `<span class="muted">, trang ${fmt(params.page)}/${fmt(pages)}</span>` : ''}</div>
       <label class="sortsel">Sắp xếp <select id="sortSel">${SORTS.map(([v, t]) => `<option value="${v}" ${String(r.sort || '') === v ? 'selected' : ''}>${v === '' && r.q ? 'Liên quan nhất' : t}</option>`).join('')}</select></label>
       <div class="seg" role="group" aria-label="Kiểu hiển thị"><button data-view="grid" class="${viewMode === 'grid' ? 'on' : ''}">Lưới</button><button data-view="list" class="${viewMode === 'list' ? 'on' : ''}">Danh sách</button></div>
     </div>`;
   if (multi && d.total) h += `<div class="bysite">${d.by_site.filter((s) => s.n).map((s) => `<span class="pill">${esc(s.label)}: ${fmt(s.n)}</span>`).join('')}</div>`;
   if (!d.items.length) {
-    h += `<div class="empty"><b>Không có ${noun} nào khớp</b>${kind === 'product' ? 'Thử chọn “Tất cả loại trang” ở cột bộ lọc, hoặc bỏ bớt bộ lọc đang chọn ở phía trên.' : 'Thử bỏ bớt bộ lọc hoặc đổi từ khoá.'}</div>`;
+    h += `<div class="empty"><b>Không có ${noun} nào khớp</b>${kind === 'product' ? 'Thử bấm “Tất cả” hoặc “Bài viết” ở thanh phía trên, hoặc bỏ bớt bộ lọc đang chọn ở phía trên.' : 'Thử bỏ bớt bộ lọc hoặc đổi từ khoá.'}</div>`;
   } else if (viewMode === 'list') {
     h += `<div class="board list"><table class="rows"><thead><tr><th></th><th>Tên</th><th class="hide-sm">Mã hàng</th><th class="hide-sm">Hãng</th><th class="r">Giá</th></tr></thead><tbody>
       ${d.items.map((it, i) => `<tr class="link" data-i="${i}" tabindex="0"><td><div class="mini">${it.image ? img(it.image) : ''}</div></td>
@@ -672,6 +676,7 @@ async function renderResults(r, params) {
     if (el.tagName === 'TR') el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openItemAt(+el.dataset.i); });
   });
   $('#sortSel').addEventListener('change', (e) => patch({ sort: e.target.value }));
+  $$('[data-kind]', res).forEach((b) => b.addEventListener('click', () => patch({ kind: b.dataset.kind === 'product' ? '' : b.dataset.kind, page: '' })));
   $$('[data-view]', res).forEach((b) => b.addEventListener('click', () => patch({ view: b.dataset.view === 'grid' ? '' : b.dataset.view, page: r.page })));
   bindPager(res);
   if (r.item && $('#drawer').hidden) openItem(...r.item.split('~'), false);
