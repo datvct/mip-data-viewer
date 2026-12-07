@@ -395,6 +395,9 @@ def import_dump(dump_path: str, out_dir: str):
     con.execute('VACUUM') if rid < 200000 else None
     con.close()
     os.replace(tmp, final)
+    if merged:
+        # bản "<site>-products" riêng lúc trước giờ đã nằm trong db này -> xoá để không hiện 2 mục
+        (Path(out_dir) / f'{key}-products.db').unlink(missing_ok=True)
     return key, rid, time.time() - t0
 
 
@@ -676,6 +679,13 @@ def main():
     sources += [(j, jsonl_key(j.parent), import_jsonl) for j in Path(a.dumps).glob('*/products.jsonl')
                 if not (sdef.get(j.parent.name, {}).get('dump_only') or sdef.get(j.parent.name, {}).get('merge_jsonl'))]
     sources.sort(key=lambda t: -t[0].stat().st_size)
+    # site gộp jsonl vào dump: xoá db "<site>-products" riêng còn sót từ trước (kể cả khi lần này không cần nạp lại)
+    for d in Path(a.dumps).glob('*/*.dump.sql.gz'):
+        if sdef.get(site_key(d), {}).get('merge_jsonl') and not a.status_json:
+            old = OUT / f'{site_key(d)}-products.db'
+            if old.exists():
+                old.unlink()
+                print(f'đã xoá {old.name} (đã gộp vào {site_key(d)})', flush=True)
     if a.status_json:
         out = []
         for path, key, _ in sources:
