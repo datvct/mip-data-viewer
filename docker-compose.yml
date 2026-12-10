@@ -32,10 +32,6 @@ services:
       target: withoutbg
     image: crawl-withoutbg
     restart: unless-stopped
-    environment:
-      HF_HOME: /model-cache
-    volumes:
-      - withoutbg_model_cache:/model-cache
     expose:
       - "8789"
 
@@ -101,4 +97,3 @@ volumes:
   catalog_postgres_data:
   caddy_data:
   caddy_config:
-  withoutbg_model_cache:

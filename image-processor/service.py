@@ -5,6 +5,7 @@ import logging
 import os
 from http.server import HTTPServer
 
+from background import BackgroundEngineError, withoutbg_model
 from server import Handler
 
 
@@ -38,6 +39,12 @@ class ServiceHandler(Handler):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if os.environ.get("IMAGE_PROCESSOR_PRELOAD_WITHOUTBG") == "1":
+        try:
+            withoutbg_model()
+        except BackgroundEngineError as error:
+            logging.error("withoutBG startup failed: %s", error)
+            raise SystemExit(1) from error
     host = os.environ.get("IMAGE_PROCESSOR_HOST", "127.0.0.1")
     port = int(os.environ.get("IMAGE_PROCESSOR_PORT", "8789"))
     with HTTPServer((host, port), ServiceHandler) as server:

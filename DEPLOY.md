@@ -38,9 +38,11 @@ Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 ```
 
 Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặc định cho chế
-độ tách nền. Lần xử lý đầu cần kết nối Hugging Face để tải trọng số. Volume
-`withoutbg_model_cache` lưu model để dùng lại khi cập nhật hoặc khởi động lại.
-Nếu tách nền gặp lỗi, xem log bằng `docker compose logs --tail=100 withoutbg`.
+độ tách nền. Lần build chưa có cache cần kết nối Hugging Face để tải và kiểm
+tra model CPU. Trọng số nằm trong image Docker. Khi khởi động, dịch vụ nạp
+model ở chế độ offline và chỉ báo healthy sau khi nạp thành công. Nếu build
+hoặc khởi động gặp lỗi, kiểm tra mạng, dung lượng đĩa, RAM và log
+`docker compose logs --tail=100 withoutbg`.
 
 Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
 Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấy trực

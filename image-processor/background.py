@@ -27,6 +27,7 @@ def withoutbg_model():
     started = monotonic()
     try:
         model = WithoutBG.open_weights(providers=["CPUExecutionProvider"])
+        model.preload()
     except Exception as error:
         logger.error("withoutBG: model load failed after %.1fs (%s)",
                      monotonic() - started, type(error).__name__)
