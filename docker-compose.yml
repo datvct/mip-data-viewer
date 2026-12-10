@@ -27,7 +27,10 @@ services:
       - "8789"
 
   viewer:
-    build: .
+    build:
+      context: .
+      args:
+        GOPROXY: "${GO_BUILD_GOPROXY:-https://proxy.golang.org|direct}"
     image: crawl-viewer
     restart: unless-stopped
     depends_on:

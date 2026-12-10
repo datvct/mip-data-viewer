@@ -3,6 +3,7 @@
 # --- bước 1: build file chạy Go (cần cgo cho SQLite/FTS5) ---
 FROM golang:1.24-bookworm AS build
 WORKDIR /src
+ARG GOPROXY="https://proxy.golang.org|direct"
 COPY viewer/go.mod viewer/go.sum ./
 RUN go mod download
 COPY viewer/ ./

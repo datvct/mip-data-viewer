@@ -37,6 +37,10 @@ Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 ./deploy.sh      # git pull + build lại; dữ liệu và mật khẩu giữ nguyên
 ```
 
+Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
+Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấy trực
+tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum vẫn theo `go.sum`.
+
 ## Lệnh hay dùng
 
 ```bash
