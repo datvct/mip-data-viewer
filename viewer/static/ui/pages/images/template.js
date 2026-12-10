@@ -11,6 +11,55 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       <option value="">Mặc định của dịch vụ</option>
     </select>
   </label>
+  <details id="brand-panel" class="brand-panel">
+    <summary>Logo thương hiệu</summary>
+    <div class="operation-controls">
+      <label>Tải logo <input id="brand-files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <label>Logo dùng cho ảnh kết quả <select id="brand-logo"><option value="">Không gắn logo</option></select></label>
+      <button id="brand-delete" type="button" hidden>Xóa logo đã chọn</button>
+    </div>
+    <div id="brand-options" hidden>
+      <div class="operation-controls">
+        <label>Vị trí nhanh <select id="brand-position">
+          <option value="">Tùy chỉnh</option>
+          <option value="0,0">Góc trên trái</option><option value="100,0">Góc trên phải</option>
+          <option value="50,50">Giữa ảnh</option><option value="50,100">Giữa cạnh dưới</option>
+          <option value="0,100">Góc dưới trái</option><option value="100,100">Góc dưới phải</option>
+        </select></label>
+        <label>Hướng <select id="brand-angle">
+          <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
+        </select></label>
+        <label>Vị trí ngang <input id="brand-x" type="range" min="0" max="100"></label>
+        <label>Vị trí dọc <input id="brand-y" type="range" min="0" max="100"></label>
+        <label>Kích thước <input id="brand-size" type="range" min="5" max="80"></label>
+        <label>Độ đậm <input id="brand-opacity" type="range" min="10" max="100"></label>
+      </div>
+    </div>
+    <div class="operation-controls">
+      <label><span><input id="brand-text-enabled" type="checkbox"> Gắn chữ tùy chỉnh</span></label>
+    </div>
+    <div id="brand-text-options" hidden>
+      <div class="operation-controls">
+        <label>Nội dung <input id="brand-text" type="text" maxlength="120" placeholder="Tên thương hiệu hoặc website"></label>
+        <label>Màu chữ <input id="brand-text-color" type="color"></label>
+        <label>Kiểu chữ <select id="brand-text-font">
+          <option value="sans-serif">Không chân</option><option value="serif">Có chân</option><option value="monospace">Đơn cách</option>
+        </select></label>
+        <label><span><input id="brand-text-bold" type="checkbox"> In đậm</span></label>
+        <label><span><input id="brand-text-outline" type="checkbox"> Viền tương phản</span></label>
+        <label>Hướng chữ <select id="brand-text-angle">
+          <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
+        </select></label>
+        <label>Vị trí ngang <input id="brand-text-x" type="range" min="0" max="100"></label>
+        <label>Vị trí dọc <input id="brand-text-y" type="range" min="0" max="100"></label>
+        <label>Kích thước chữ <input id="brand-text-size" type="range" min="5" max="95"></label>
+        <label>Độ đậm màu <input id="brand-text-opacity" type="range" min="10" max="100"></label>
+      </div>
+    </div>
+    <canvas id="brand-preview" width="360" height="220" aria-label="Xem trước logo và chữ. Kéo từng lớp hoặc dùng thanh vị trí ngang và dọc." hidden></canvas>
+    <p>Logo và cấu hình chữ được lưu trên trình duyệt này, dùng cho một ảnh hoặc cả lô ảnh từ máy.</p>
+    <p id="brand-status" role="status"></p>
+  </details>
   <section id="single">
     <div class="operation-controls">
       <label>Thao tác
@@ -19,6 +68,7 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
           <option value="combined">Xóa watermark + tách nền</option>
           <option value="white">Nền trắng</option>
           <option value="transparent">Nền trong suốt</option>
+          <option value="brand">Chỉ gắn logo hoặc chữ</option>
         </select>
       </label>
       <label id="background-engine-control" hidden>Công cụ tách nền
@@ -62,6 +112,12 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
   <section id="batch" hidden>
     <form id="batch-form" class="batch-setup">
       <label>Ảnh cần xử lý <input id="batch-files" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+      <label>Thao tác
+        <select id="batch-operation">
+          <option value="watermark">Xóa watermark</option>
+          <option value="brand">Chỉ gắn logo hoặc chữ</option>
+        </select>
+      </label>
       <label>Mẫu logo (tùy chọn) <input id="template" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <div class="actions"><button type="submit">Xử lý lô</button><button id="stop" type="button" disabled>Dừng sau ảnh hiện tại</button></div>
     </form>

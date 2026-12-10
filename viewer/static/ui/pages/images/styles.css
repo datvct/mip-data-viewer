@@ -15,6 +15,13 @@
 .mip-image-tools .engine { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 18px 0; color: var(--steel); font-size: 13px; font-weight: 600; }
 .mip-image-tools .operation-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
 .mip-image-tools .operation-controls label { display: grid; gap: 6px; color: var(--steel); font-size: 13px; font-weight: 600; }
+.mip-image-tools .brand-panel { margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); }
+.mip-image-tools .brand-panel summary { cursor: pointer; font-weight: 650; }
+.mip-image-tools .brand-panel p { margin: 8px 0 0; color: var(--steel); font-size: 13px; }
+.mip-image-tools .brand-panel p:empty { display: none; }
+.mip-image-tools #brand-preview { display: block; width: min(360px, 100%); height: auto; border-radius: 8px; background: #fff; cursor: grab; touch-action: none; }
+.mip-image-tools #brand-preview.is-dragging { cursor: grabbing; }
+.mip-image-tools #brand-text { min-height: 40px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
 .mip-image-tools #background-engine-note { flex-basis: 100%; margin: 0; color: var(--steel); font-size: 12px; }
 .mip-image-tools select, .mip-image-tools input[type="url"] { min-height: 40px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
 .mip-image-tools .source { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px; align-items: end; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); }

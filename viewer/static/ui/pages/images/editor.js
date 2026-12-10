@@ -1,6 +1,7 @@
 import { base64, downloadImage, processBackground, processImage } from './api.js';
+import { applyBrand } from './brand.js';
 
-export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
+export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const engineControl = $("watermark-engine-control");
   const operation = $("image-operation");
   const backgroundEngine = $("background-engine");
@@ -31,7 +32,7 @@ export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
     const singleActive = !$("single").hidden;
     const watermarkOperation = usesWatermark();
     engineControl.hidden = singleActive && !usesWatermark();
-    backgroundControl.hidden = !singleActive || operation.value === "watermark";
+    backgroundControl.hidden = !singleActive || ["watermark", "brand"].includes(operation.value);
     const backgroundHint = backgroundEngine.selectedOptions[0]?.dataset.hint ?? "";
     backgroundNote.textContent = backgroundHint;
     backgroundNote.hidden = backgroundControl.hidden || !backgroundHint;
@@ -66,11 +67,15 @@ export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
     brush.hidden = brushApply.hidden = true;
     brushApply.dataset.painted = "false";
     brushToggle.textContent = "Tô vùng còn sót";
-    if (wasVisible && result) showImage(resultImage, $("result-placeholder"), result);
+    if (wasVisible && result) {
+      showImage(resultImage, $("result-placeholder"), result);
+      downloadLink.href = resultImage.src;
+    }
   }
 
   function singleFilename(name) {
     const base = name.replace(/\.[^.]+$/, "");
+    if (operation.value === "brand") return `${base}-logo.png`;
     if (operation.value === "white") return `${base}-nen-trang.png`;
     if (operation.value === "transparent" ||
         (operation.value === "combined" && combinedBackground.value === "transparent")) {
@@ -82,6 +87,13 @@ export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
 
   async function runSingle(source, mask) {
     if (isBusy()) return;
+    const brand = getBrand();
+    if (operation.value === "brand" && !brand) {
+      $("brand-panel").open = true;
+      $("brand-logo").focus();
+      singleStatus.textContent = "Chọn logo hoặc nhập chữ để gắn vào ảnh.";
+      return;
+    }
     setBusy(true);
     try {
       if (!mask) {
@@ -116,15 +128,21 @@ export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
           reviewRegions = output.regions;
           paintRegions(reviewRegions);
         } else if (operation.value === "watermark") {
-          singleStatus.textContent = feedback;
-          return;
+          if (!brand) {
+            singleStatus.textContent = feedback;
+            return;
+          }
+          result = working;
         }
       } else {
         reviewRegions = [];
         paintRegions([]);
       }
 
-      if (operation.value !== "watermark") {
+      if (operation.value === "brand") {
+        result = original;
+        singleStatus.textContent = "";
+      } else if (operation.value !== "watermark") {
         singleStatus.textContent = "Đang tách nền…";
         const background = operation.value === "combined" ? combinedBackground.value : operation.value;
         result = await processBackground(working, background, backgroundEngine.value);
@@ -136,6 +154,8 @@ export function mountImageEditor($, { getEngine, isBusy, setBusy }) {
         $("result-frame").classList.remove("is-transparent");
       }
       if (result) {
+        result = await applyBrand(result, brand, operation.value === "watermark" ? "image/webp" : "image/png");
+        if (brand) singleStatus.textContent = [singleStatus.textContent, "Đã gắn dấu thương hiệu."].filter(Boolean).join(" ");
         showImage(resultImage, $("result-placeholder"), result);
         downloadLink.href = resultImage.src;
         downloadLink.download = singleFilename(original.name);
