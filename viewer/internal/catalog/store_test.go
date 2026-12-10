@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -112,7 +113,22 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 		Site: "fixture.test", Revision: revision, Status: "draft",
 		Title: " Cảm biến áp suất XP-24 ", Description: "## Đặc điểm\n\nDùng nguồn 24 V.",
 		ShortDescription: "Cảm biến XP-24 dùng nguồn 24 V.", SEOTitle: "Cảm biến áp suất XP-24",
-		MetaDescription: "Thông tin cảm biến áp suất XP-24 với nguồn cấp 24 V.",
+		MetaDescription:     "Thông tin cảm biến áp suất XP-24 với nguồn cấp 24 V.",
+		ManufacturerSources: []string{"https://manufacturer.test/XP-24.pdf", "javascript:alert(1)"},
+		ManufacturerReferences: []catalogManufacturerReference{
+			{
+				URL: "https://manufacturer.test/XP-24.pdf", Title: "Bảng dữ liệu XP-24",
+				Specifications: []catalogManufacturerSpec{
+					{Name: "Nguồn cấp", Value: "24 V", Context: "XP-24"},
+					{Name: "Nguồn cấp", Value: "12 V", Context: "XP-24-L"},
+				},
+				Parts: []catalogPart{{Name: "Giá lắp", Details: "Mã XP-14", Kind: "optional_accessory"}},
+			},
+			{URL: "https://different-source.test/manual", Title: "Tài liệu chưa đối chiếu"},
+		},
+		Parts: []catalogPart{
+			{Name: "Đầu nối M12", Details: "Đi kèm", Kind: "included_accessory"},
+		},
 		Specs: []catalogSpec{
 			{Name: "Nguồn cấp", Value: "24 V"},
 			{Name: "Model", Value: "XP‑24"},
@@ -124,6 +140,9 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 			Product: catalogOriginalProduct{
 				Title: "Tên gốc XP-24", Price: 590000, ImageURLs: []string{"https://fixture.test/xp.png"},
 				Documents: []string{"/pdf/manual.pdf?download=1", "https://fixture.test/pdf/manual.pdf?download=1", "javascript:alert(1)"},
+				SourceParts: []catalogSourceParts{
+					{Accessories: json.RawMessage(`[{"sku":"M12","quantity":2}]`)},
+				},
 			},
 			Source: catalogProductSource{Site: "fixture.test", ID: 1, URL: "https://fixture.test/xp-24"},
 			sourceRecord: M{
@@ -189,7 +208,7 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM publishable_products").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("publishable rows = %d, err %v", count, err)
 	}
-	const expectedDocuments = `["https://fixture.test/pdf/manual.pdf?download=1"]`
+	const expectedDocuments = `["https://manufacturer.test/XP-24.pdf","https://fixture.test/pdf/manual.pdf?download=1"]`
 	const expectedDetails = `[{"key":"model","name":"Model","value":"XP‑24"},{"key":"origin","name":"Xuất xứ","value":"Trung Quốc"},{"key":"manufacturer","name":"Hãng sản xuất","value":"Tonghui"},{"key":"warranty","name":"Bảo hành","value":"12 tháng"}]`
 	var title, specs, image, snapshot, documents, details string
 	if err := db.QueryRow("SELECT title,specifications_json,image_url,source_snapshot_json,document_urls_json,product_details_json FROM publishable_products").
@@ -205,6 +224,13 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT document_urls_json FROM publishable_products").Scan(&documents); err != nil || documents != expectedDocuments {
 		t.Fatalf("backfilled documents = %q, err %v", documents, err)
+	}
+	mustExecCatalogSQL(t, db, `UPDATE products SET document_urls_json='["https://fixture.test/pdf/manual.pdf?download=1"]' WHERE product_key='ok'`)
+	if err := initSQLiteCatalog(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT document_urls_json FROM publishable_products").Scan(&documents); err != nil || documents != expectedDocuments {
+		t.Fatalf("existing documents with official link = %q, err %v", documents, err)
 	}
 	if err := db.QueryRow("SELECT product_details_json FROM publishable_products").Scan(&details); err != nil || details != expectedDetails {
 		t.Fatalf("backfilled product details = %q, err %v", details, err)
@@ -237,6 +263,41 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 		Scan(&state, &description, &notes); err != nil || state != "error" || description != draft.Description ||
 		!strings.Contains(notes, "Nguồn có hai mức điện áp.") {
 		t.Fatalf("retry failure state=%q description=%q notes=%s err=%v", state, description, notes, err)
+	}
+	refresh := draft
+	refresh.Key, refresh.refresh = "ok", true
+	refresh.Description = "Cảm biến XP-24 sử dụng nguồn 24 V."
+	if saved, err := updateCatalogContent(ctx, db, refresh); err != nil || !saved {
+		t.Fatalf("refresh ready content: %v, %v", saved, err)
+	}
+	var sources, parts, references, rawParts string
+	if err := db.QueryRow(`SELECT description,manufacturer_sources_json,product_parts_json,manufacturer_references_json,source_parts_json
+		FROM publishable_products WHERE product_key='ok'`).
+		Scan(&description, &sources, &parts, &references, &rawParts); err != nil || description != refresh.Description ||
+		sources != `["https://manufacturer.test/XP-24.pdf"]` || !strings.Contains(parts, "Đầu nối M12") ||
+		!strings.Contains(parts, "XP-14") || !strings.Contains(references, `"value":"12 V","context":"XP-24-L"`) ||
+		strings.Contains(references, "different-source.test") || rawParts != `[{"accessories":[{"sku":"M12","quantity":2}]}]` {
+		t.Fatalf("refresh description=%q sources=%s parts=%s references=%s source parts=%s err=%v", description, sources, parts, references, rawParts, err)
+	}
+}
+
+func TestCatalogProductDetailsKeepsSourceMetadataAndWarrantyTerms(t *testing.T) {
+	var body catalogSourceBody
+	raw := `{"metadata":{"product":{"model":"XP-24","brand":"Tonghui","origin":"Trung Quốc","warranty":{"months":12,"terms":"Tính từ ngày giao, riêng đầu dò bảo hành 6 tháng."}},"record":{"warranty_terms":"Cần số sê-ri khi bảo hành."}}}`
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatal(err)
+	}
+	details := body.productDetails([]catalogSpec{{Name: "Thông số khác", Value: "24 V"}, {Name: "Hãng sản xuất", Value: "Tonghui"}}, "Hãng khác")
+	want := []catalogProductDetail{
+		{Key: "manufacturer", Name: "Hãng sản xuất", Value: "Tonghui"},
+		{Key: "model", Name: "Model", Value: "XP-24"},
+		{Key: "origin", Name: "Xuất xứ", Value: "Trung Quốc"},
+		{Key: "warranty", Name: "Điều kiện bảo hành", Value: "Tính từ ngày giao, riêng đầu dò bảo hành 6 tháng."},
+		{Key: "warranty", Name: "Thời gian bảo hành", Value: "12 tháng"},
+		{Key: "warranty", Name: "Điều kiện bảo hành", Value: "Cần số sê-ri khi bảo hành."},
+	}
+	if !slices.Equal(details, want) {
+		t.Fatalf("details = %#v, want %#v", details, want)
 	}
 }
 

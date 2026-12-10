@@ -69,7 +69,7 @@ func initPostgresCatalog(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, "ALTER TABLE products ADD COLUMN IF NOT EXISTS source_payload_json TEXT"); err != nil {
 		return err
 	}
-	for _, column := range []string{"image_gallery_json", "processed_image_urls_json", "product_details_json"} {
+	for _, column := range []string{"image_gallery_json", "processed_image_urls_json", "product_details_json", "manufacturer_sources_json", "product_parts_json", "manufacturer_references_json", "source_parts_json"} {
 		if _, err := tx.ExecContext(ctx, "ALTER TABLE products ADD COLUMN IF NOT EXISTS "+column+" TEXT"); err != nil {
 			return err
 		}
@@ -168,7 +168,7 @@ func migrateSQLiteCatalog(ctx context.Context, tx *sql.Tx, site, path string) er
 		source_revision,sku,brand,category,title,description,short_description,seo_title,meta_description,
 		specifications_json,review_notes_json,processed_image_url,content_status,image_status,content_error,image_error,current`
 	sourceColumns, targetColumns := columns, columns
-	for _, column := range []string{"source_snapshot_json", "document_urls_json", "source_payload_json", "image_gallery_json", "processed_image_urls_json", "product_details_json"} {
+	for _, column := range []string{"source_snapshot_json", "document_urls_json", "source_payload_json", "image_gallery_json", "processed_image_urls_json", "product_details_json", "manufacturer_sources_json", "product_parts_json", "manufacturer_references_json", "source_parts_json"} {
 		targetColumns += "," + column
 		var exists bool
 		if err := legacy.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name=$1)", column).Scan(&exists); err != nil {

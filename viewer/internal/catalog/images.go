@@ -75,7 +75,7 @@ func (service *Service) runImages(run *catalogRun, db *catalogDatabase, productI
 		if missingSource && status == http.StatusOK {
 			if _, snapshot, err := service.loadEvidence(db.site, item); err == nil {
 				documents = documentURLsJSON(item.SourceURL, snapshot.Product.Documents)
-				details = sourceProductDetailsJSON(snapshot.Product.Specs)
+				details = sourceProductDetailsJSON(snapshot.Product.productDetails())
 				archive, err = catalogSourceJSON(snapshot.sourceRecord)
 				if err != nil {
 					recordTaskError(context.Background(), db, imageTask, err)

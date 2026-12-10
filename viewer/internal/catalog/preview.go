@@ -39,22 +39,25 @@ func (p *previewSummary) destinations() []any {
 
 type previewProduct struct {
 	previewSummary
-	OriginalTitle    string                 `json:"original_title"`
-	Category         string                 `json:"category"`
-	CategoryPath     []websiteCategory      `json:"category_path"`
-	Description      string                 `json:"description"`
-	ShortDescription string                 `json:"short_description"`
-	SEOTitle         string                 `json:"seo_title"`
-	MetaDescription  string                 `json:"meta_description"`
-	OriginalCopy     string                 `json:"original_description"`
-	SourceImages     []string               `json:"source_images"`
-	ImageGallery     []images.GalleryImage  `json:"image_gallery"`
-	DocumentURLs     []string               `json:"document_urls"`
-	ProductDetails   []catalogProductDetail `json:"product_details"`
-	Specs            []catalogSpec          `json:"specifications"`
-	ReviewNotes      []string               `json:"review_notes"`
-	ContentError     string                 `json:"content_error"`
-	ImageError       string                 `json:"image_error"`
+	OriginalTitle          string                         `json:"original_title"`
+	Category               string                         `json:"category"`
+	CategoryPath           []websiteCategory              `json:"category_path"`
+	Description            string                         `json:"description"`
+	ShortDescription       string                         `json:"short_description"`
+	SEOTitle               string                         `json:"seo_title"`
+	MetaDescription        string                         `json:"meta_description"`
+	OriginalCopy           string                         `json:"original_description"`
+	SourceImages           []string                       `json:"source_images"`
+	ImageGallery           []images.GalleryImage          `json:"image_gallery"`
+	DocumentURLs           []string                       `json:"document_urls"`
+	ManufacturerSources    []string                       `json:"manufacturer_sources"`
+	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
+	Parts                  []catalogPart                  `json:"product_parts"`
+	ProductDetails         []catalogProductDetail         `json:"product_details"`
+	Specs                  []catalogSpec                  `json:"specifications"`
+	ReviewNotes            []string                       `json:"review_notes"`
+	ContentError           string                         `json:"content_error"`
+	ImageError             string                         `json:"image_error"`
 }
 
 func (service *Service) preview(w http.ResponseWriter, r *http.Request) {
@@ -127,17 +130,18 @@ func (service *Service) preview(w http.ResponseWriter, r *http.Request) {
 func (service *Service) previewItem(w http.ResponseWriter, r *http.Request, db *catalogDatabase, id int64) {
 	var item previewProduct
 	var work catalogWorkItem
-	var specsJSON, notesJSON, snapshotJSON, categoriesJSON, docsJSON, galleryJSON, detailsJSON string
+	var specsJSON, notesJSON, snapshotJSON, categoriesJSON, docsJSON, galleryJSON, detailsJSON, sourcesJSON, partsJSON, referencesJSON string
 	dest := append(item.destinations(), &item.OriginalTitle, &item.Category,
 		&item.Description, &item.ShortDescription, &item.SEOTitle, &item.MetaDescription,
 		&specsJSON, &notesJSON, &snapshotJSON, &categoriesJSON, &docsJSON, &galleryJSON, &detailsJSON, &item.ContentError, &item.ImageError,
-		&work.ContentID, &work.Revision)
+		&work.ContentID, &work.Revision, &sourcesJSON, &partsJSON, &referencesJSON)
 	err := db.QueryRowContext(r.Context(), "SELECT "+previewColumns+`,
 		original_title,category,COALESCE(description,''),COALESCE(short_description,''),
 		COALESCE(seo_title,''),COALESCE(meta_description,''),COALESCE(specifications_json,''),
 		COALESCE(review_notes_json,''),COALESCE(source_snapshot_json,''),COALESCE(website_category_path_json,''),
 		COALESCE(document_urls_json,''),COALESCE(image_gallery_json,''),COALESCE(product_details_json,''),
-		COALESCE(content_error,''),COALESCE(image_error,''),content_id,source_revision
+		COALESCE(content_error,''),COALESCE(image_error,''),content_id,source_revision,
+		COALESCE(manufacturer_sources_json,'[]'),COALESCE(product_parts_json,'[]'),COALESCE(manufacturer_references_json,'[]')
 		FROM products WHERE site=$1 AND current=1 AND id=$2`, db.site, id).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.WriteJSON(w, http.StatusNotFound, M{"error": "Không tìm thấy sản phẩm trong catalog."})
@@ -150,6 +154,9 @@ func (service *Service) previewItem(w http.ResponseWriter, r *http.Request, db *
 	_ = json.Unmarshal([]byte(specsJSON), &item.Specs)
 	_ = json.Unmarshal([]byte(notesJSON), &item.ReviewNotes)
 	_ = json.Unmarshal([]byte(categoriesJSON), &item.CategoryPath)
+	_ = json.Unmarshal([]byte(sourcesJSON), &item.ManufacturerSources)
+	_ = json.Unmarshal([]byte(partsJSON), &item.Parts)
+	_ = json.Unmarshal([]byte(referencesJSON), &item.ManufacturerReferences)
 
 	var snapshot catalogProductSnapshot
 	// Older snapshots may lack inline images. Image-only results may have no snapshot at all.
@@ -175,8 +182,14 @@ func (service *Service) previewItem(w http.ResponseWriter, r *http.Request, db *
 			item.Specs = sourceSnapshot.Product.Specs
 		}
 	}
-	if json.Unmarshal([]byte(detailsJSON), &item.ProductDetails) != nil || item.ProductDetails == nil {
-		item.ProductDetails = sourceProductDetails(item.Specs)
+	if json.Unmarshal([]byte(detailsJSON), &item.ProductDetails) != nil || len(item.ProductDetails) == 0 {
+		item.ProductDetails = sourceSnapshot.Product.productDetails()
+		if len(item.ProductDetails) == 0 {
+			item.ProductDetails = snapshot.Product.productDetails()
+		}
+		if len(item.ProductDetails) == 0 {
+			item.ProductDetails = sourceProductDetails(item.Specs, catalogSpec{Name: "Thương hiệu", Value: item.Brand})
+		}
 	}
 	if len(item.CategoryPath) == 0 {
 		item.CategoryPath = snapshot.Product.WebsiteCategoryPath

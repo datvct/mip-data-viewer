@@ -70,6 +70,11 @@ function productPreview(item, site) {
   summary.push(['Danh mục', category]);
   const specs = item.specifications || [];
   const documents = (item.document_urls || []).filter(url => /^https?:\/\//i.test(url));
+  const manufacturerSources = (item.manufacturer_sources || []).filter(url => /^https?:\/\//i.test(url));
+  const manufacturerReferences = (item.manufacturer_references || []).filter(ref =>
+    manufacturerSources.includes(ref.url) && ref.specifications?.length);
+  const parts = item.product_parts || [];
+  const partLabels = { component: 'Linh kiện', included_accessory: 'Đi kèm', optional_accessory: 'Tùy chọn', accessory: 'Phụ kiện' };
   return `
     <header class="preview-product-head">
       <div class="preview-badges">${statusBadge('Nội dung', item.content_status)}
@@ -101,7 +106,11 @@ function productPreview(item, site) {
       ${gallery.length ? `<div class="preview-gallery">${gallery.map((url, i) => imageTile(url, `Ảnh nguồn ${i + 2}`)).join('')}</div>` : ''}`}
     </section>
     <section class="preview-section">
-      <h3>Nội dung đã xử lý</h3>
+      <div class="preview-section-heading">
+        <h3>Nội dung đã xử lý</h3>
+        <button type="button" class="btn" data-preview-process-content>Tìm tài liệu hãng và biên tập</button>
+      </div>
+      <p class="small" data-preview-content-feedback role="status" hidden></p>
       ${item.description ? renderMarkdown(item.description) : '<p class="muted">Chưa có mô tả đã xử lý.</p>'}
       ${item.original_description ? `<details class="preview-original">
         <summary>Đối chiếu nội dung gốc</summary><p>${esc(item.original_title)}</p><pre>${esc(item.original_description)}</pre>
@@ -123,6 +132,25 @@ function productPreview(item, site) {
         <tbody>${specs.map(spec => `<tr><th scope="row">${esc(spec.name)}</th><td>${esc(spec.value)}</td></tr>`).join('')}</tbody>
       </table>` : '<p class="muted">Chưa trích xuất được thông số từ nguồn.</p>'}
     </section>
+    ${manufacturerReferences.length ? `<section class="preview-section">
+      <h3>Thông số từ tài liệu hãng</h3>
+      ${manufacturerReferences.map(ref => `<details>
+        <summary>${esc(ref.title || documentName(ref.url))} · ${fmt(ref.specifications.length)} thông số</summary>
+        <table class="preview-specs">
+          <thead><tr><th scope="col">Thông số</th><th scope="col">Giá trị</th><th scope="col">Phạm vi áp dụng</th></tr></thead>
+          <tbody>${ref.specifications.map(spec => `<tr><th scope="row">${esc(spec.name)}</th><td>${esc(spec.value)}</td><td>${esc(spec.context)}</td></tr>`).join('')}</tbody>
+        </table>
+        <p><a href="${esc(ref.url)}" target="_blank" rel="noopener noreferrer">Mở tài liệu hãng</a></p>
+      </details>`).join('')}
+    </section>` : ''}
+    ${parts.length ? `<section class="preview-section">
+      <h3>Linh kiện và phụ kiện</h3>
+      <ul>${parts.map(part => `<li><strong>${esc(part.name)}</strong> · ${esc(partLabels[part.kind])}${part.details ? `<div>${esc(part.details)}</div>` : ''}</li>`).join('')}</ul>
+    </section>` : ''}
+    ${manufacturerSources.length ? `<section class="preview-section">
+      <h3>Nguồn chính hãng dùng để biên tập</h3>
+      <ul>${manufacturerSources.map(url => `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a></li>`).join('')}</ul>
+    </section>` : ''}
     ${documents.length ? `<section class="preview-section">
       <h3>Tài liệu đính kèm <span class="small muted">(${fmt(documents.length)})</span></h3>
       <ul>${documents.map(url => `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a></li>`).join('')}</ul>
@@ -255,20 +283,23 @@ export async function renderCatalogPreview(route) {
     if (button) void selectProduct(button.dataset.previewId, true);
   });
   detail.addEventListener('click', async event => {
-    const button = event.target.closest('[data-preview-process-images]');
+    const button = event.target.closest('[data-preview-process-images], [data-preview-process-content]');
     if (!button || button.disabled) return;
+    const content = button.hasAttribute('data-preview-process-content');
     const id = requested;
     const name = site.value;
-    const feedback = get('[data-preview-image-feedback]');
+    const feedback = get(content ? '[data-preview-content-feedback]' : '[data-preview-image-feedback]');
     button.disabled = true;
     feedback.hidden = false;
-    feedback.textContent = 'Đang đưa ảnh vào hàng đợi…';
+    feedback.textContent = content ? 'Đang đưa nội dung vào hàng đợi…' : 'Đang đưa ảnh vào hàng đợi…';
     try {
-      await send('POST', '/api/catalog/process-product-images', { site: name, id: Number(id) });
-      feedback.textContent = 'Đang xử lý từng ảnh. Bạn có thể rời trang và quay lại xem kết quả.';
+      const endpoint = content ? '/api/catalog/process-product-content' : '/api/catalog/process-product-images';
+      await send('POST', endpoint, { site: name, id: Number(id) });
+      feedback.textContent = content ? 'Đang tìm nguồn hãng và biên tập nội dung…' : 'Đang xử lý từng ảnh. Bạn có thể rời trang và quay lại xem kết quả.';
       while (button.isConnected) {
         const data = await api('/api/catalog/status', { site: name });
-        if (!data.image_running) {
+        if (!(content ? data.content_running : data.image_running)) {
+          if (content && data.progress?.content?.error) throw new Error(data.progress.content.error);
           if (button.isConnected) await selectProduct(id);
           return;
         }
