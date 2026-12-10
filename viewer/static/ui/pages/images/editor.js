@@ -1,5 +1,7 @@
 import { base64, downloadImage, processBackground, processImage } from './api.js';
 import { applyBrand } from './brand.js';
+import { eraseBackgroundStroke } from './background-brush.js';
+import { combineCrop, cropImage, mountCropSelection } from './crop.js';
 
 export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const engineControl = $("watermark-engine-control");
@@ -16,12 +18,20 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const brush = $("brush");
   const brushToggle = $("brush-toggle");
   const brushApply = $("brush-apply");
+  const backgroundBrush = $("background-brush-toggle");
+  const brushSize = $("background-brush-size");
   const review = $("review-regions");
   const reviewToggle = $("review-toggle");
+  const crop = mountCropSelection($);
 
   let original;
   let result;
+  let fullResult;
+  let cropRegion;
   let watermarkResult;
+  let backgroundResult;
+  let brushMode;
+  let strokePointer;
   let reviewRegions = [];
 
   function usesWatermark() {
@@ -38,6 +48,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     backgroundNote.hidden = backgroundControl.hidden || !backgroundHint;
     combinedBackgroundControl.hidden = !singleActive || operation.value !== "combined";
     brushToggle.hidden = !watermarkOperation;
+    backgroundBrush.hidden = backgroundControl.hidden;
     reviewToggle.hidden = !watermarkOperation || !reviewRegions.length;
   }
 
@@ -49,28 +60,63 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     placeholder.hidden = Boolean(image);
   }
 
-  function paintRegions(regions) {
+  function paintRegions(regions, region = cropRegion) {
     review.replaceChildren();
-    for (const [x, y, width, height] of regions) {
+    for (const [left, top, width, height] of regions) {
+      const bounds = region ?? { left: 0, top: 0, right: 1, bottom: 1 };
+      const fw = bounds.right - bounds.left;
+      const fh = bounds.bottom - bounds.top;
+      const x = Math.max(left / 1000, bounds.left);
+      const y = Math.max(top / 1000, bounds.top);
+      const right = Math.min((left + width) / 1000, bounds.right);
+      const bottom = Math.min((top + height) / 1000, bounds.bottom);
+      if (right <= x || bottom <= y) continue;
       const box = document.createElement("span");
-      for (const [property, value] of Object.entries({ left: x, top: y, width, height })) {
-        box.style[property] = `${value / 10}%`;
+      for (const [property, value] of Object.entries({
+        left: (x - bounds.left) / fw, top: (y - bounds.top) / fh,
+        width: (right - x) / fw, height: (bottom - y) / fh,
+      })) {
+        box.style[property] = `${value * 100}%`;
       }
       review.append(box);
     }
-    review.hidden = reviewToggle.hidden = !regions.length;
+    review.hidden = reviewToggle.hidden = !review.childElementCount;
     reviewToggle.textContent = "Ẩn vùng nghi còn dấu";
   }
 
   function stopBrush() {
-    const wasVisible = !brush.hidden;
+    const restorePreview = !brush.hidden && brushMode === "watermark";
+    brushMode = strokePointer = undefined;
     brush.hidden = brushApply.hidden = true;
+    $("background-brush-size-control").hidden = true;
+    backgroundBrush.setAttribute("aria-pressed", "false");
+    backgroundBrush.textContent = "Cọ xóa nền";
     brushApply.dataset.painted = "false";
     brushToggle.textContent = "Tô vùng còn sót";
-    if (wasVisible && result) {
+    if (restorePreview && result) {
       showImage(resultImage, $("result-placeholder"), result);
       downloadLink.href = resultImage.src;
+      paintRegions(reviewRegions);
     }
+  }
+
+  async function publishResult(image, region) {
+    const output = await cropImage(image, region);
+    fullResult = image;
+    result = output;
+    cropRegion = region;
+    showImage(resultImage, $("result-placeholder"), result);
+    downloadLink.href = resultImage.src;
+    downloadLink.download = singleFilename(original.name);
+    downloadLink.hidden = false;
+    $("crop-reset").hidden = !cropRegion;
+    paintRegions(reviewRegions);
+  }
+
+  function resetCrop() {
+    crop.setActive(false);
+    fullResult = cropRegion = undefined;
+    $("crop-reset").hidden = true;
   }
 
   function singleFilename(name) {
@@ -98,7 +144,9 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     try {
       if (!mask) {
         stopBrush();
+        resetCrop();
         original = result = watermarkResult = undefined;
+        backgroundResult = undefined;
         reviewRegions = [];
         downloadLink.hidden = true;
         downloadLink.removeAttribute("href");
@@ -146,6 +194,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         singleStatus.textContent = "Đang tách nền…";
         const background = operation.value === "combined" ? combinedBackground.value : operation.value;
         result = await processBackground(working, background, backgroundEngine.value);
+        backgroundResult = { image: result, background, brand };
         const suffix = background === "transparent" ? "trong suốt" : "trắng";
         singleStatus.textContent = `Đã tách nền ${suffix}.${feedback ? ` ${feedback}` : ""}`;
         $("result-frame").classList.toggle("is-transparent", background === "transparent");
@@ -154,14 +203,10 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         $("result-frame").classList.remove("is-transparent");
       }
       if (result) {
-        result = await applyBrand(result, brand, operation.value === "watermark" ? "image/webp" : "image/png");
+        const image = await applyBrand(result, brand, operation.value === "watermark" ? "image/webp" : "image/png");
         if (brand) singleStatus.textContent = [singleStatus.textContent, "Đã gắn dấu thương hiệu."].filter(Boolean).join(" ");
-        showImage(resultImage, $("result-placeholder"), result);
-        downloadLink.href = resultImage.src;
-        downloadLink.download = singleFilename(original.name);
-        downloadLink.hidden = false;
         stopBrush();
-        paintRegions(reviewRegions);
+        await publishResult(image, cropRegion);
       }
     } catch (error) {
       singleStatus.textContent = error.message;
@@ -172,6 +217,8 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
 
   operation.addEventListener("change", () => {
     result = watermarkResult = undefined;
+    backgroundResult = undefined;
+    resetCrop();
     reviewRegions = [];
     stopBrush();
     paintRegions([]);
@@ -181,11 +228,25 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     showImage(resultImage, $("result-placeholder"));
     singleStatus.textContent = "";
     updateOperationControls();
+    updateButtons();
   });
   backgroundEngine.addEventListener("change", updateOperationControls);
-  $("source-form").addEventListener("submit", (event) => {
+  const sourceForm = $("source-form");
+  const sourceInput = $("source-url");
+  sourceForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runSingle($("source-url").value.trim());
+    void runSingle(sourceInput.value.trim());
+  });
+  sourceInput.addEventListener("paste", (event) => {
+    if (isBusy()) return;
+    const pasted = event.clipboardData?.getData("text/plain").trim();
+    if (!pasted || pasted.length > sourceInput.maxLength || /\s/.test(pasted)) return;
+    let url;
+    try { url = new URL(pasted); } catch { return; }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+    event.preventDefault();
+    sourceInput.value = pasted;
+    sourceForm.requestSubmit();
   });
   $("single-file").addEventListener("change", (event) => {
     const file = event.target.files[0];
@@ -196,25 +257,52 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     review.hidden = !review.hidden;
     reviewToggle.textContent = review.hidden ? "Hiện vùng nghi còn dấu" : "Ẩn vùng nghi còn dấu";
   });
-  brushToggle.addEventListener("click", () => {
-    if (!brush.hidden) return stopBrush();
-    const target = watermarkResult ? resultImage : originalImage;
-    if (watermarkResult) showImage(resultImage, $("result-placeholder"), watermarkResult);
-    if (!target.naturalWidth) return;
+  function startBrush(mode, target) {
+    if (!target.naturalWidth || !target.naturalHeight) return false;
     const scale = Math.min(1, 640 / Math.max(target.naturalWidth, target.naturalHeight));
     brush.width = Math.max(1, Math.round(target.naturalWidth * scale));
     brush.height = Math.max(1, Math.round(target.naturalHeight * scale));
     target.parentElement.append(brush);
-    brush.hidden = brushApply.hidden = false;
+    brushMode = mode;
+    brush.hidden = false;
+    brushApply.hidden = mode !== "watermark";
     brushApply.disabled = true;
-    brushToggle.textContent = "Hủy tô";
+    return true;
+  }
+
+  brushToggle.addEventListener("click", async () => {
+    const wasActive = brushMode === "watermark";
+    stopBrush();
+    if (wasActive) return;
+    crop.setActive(false);
+    const target = watermarkResult ? resultImage : originalImage;
+    if (watermarkResult) showImage(resultImage, $("result-placeholder"), watermarkResult);
+    try { await target.decode(); } catch { return; }
+    if (!isBusy() && usesWatermark() && startBrush("watermark", target)) {
+      brushToggle.textContent = "Hủy tô";
+      if (watermarkResult) paintRegions(reviewRegions, null);
+    }
+  });
+  backgroundBrush.addEventListener("click", async () => {
+    const wasActive = brushMode === "background";
+    stopBrush();
+    if (wasActive || !backgroundResult) return;
+    crop.setActive(false);
+    const current = backgroundResult;
+    try { await resultImage.decode(); } catch { return; }
+    if (isBusy() || backgroundResult !== current || !startBrush("background", resultImage)) return;
+    backgroundBrush.setAttribute("aria-pressed", "true");
+    backgroundBrush.textContent = "Xong cọ xóa nền";
+    $("background-brush-size-control").hidden = false;
+    singleStatus.textContent = "Tô trên ảnh kết quả. Vùng tô sẽ được xóa khi thả cọ.";
   });
 
   let previousPoint;
   function paint(event, first) {
-    if (isBusy() || (!first && !brush.hasPointerCapture(event.pointerId))) return;
+    if (!brushMode || isBusy() || (!first && strokePointer !== event.pointerId)) return;
     if (first) {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || strokePointer !== undefined) return;
+      strokePointer = event.pointerId;
       brush.setPointerCapture(event.pointerId);
       previousPoint = undefined;
     }
@@ -223,18 +311,53 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     const y = (event.clientY - bounds.top) * brush.height / bounds.height;
     const ctx = brush.getContext("2d");
     ctx.strokeStyle = "#0e7490";
-    ctx.lineWidth = 22 * Math.max(brush.width, brush.height) / 640;
+    ctx.lineWidth = brushMode === "background"
+      ? Number(brushSize.value) * brush.width / bounds.width
+      : 22 * Math.max(brush.width, brush.height) / 640;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(...(previousPoint ?? [x + 0.01, y]));
     ctx.lineTo(x, y);
     ctx.stroke();
     previousPoint = [x, y];
-    brushApply.dataset.painted = "true";
-    brushApply.disabled = false;
+    if (brushMode === "watermark") {
+      brushApply.dataset.painted = "true";
+      brushApply.disabled = false;
+    }
   }
   brush.addEventListener("pointerdown", (event) => paint(event, true));
   brush.addEventListener("pointermove", (event) => paint(event, false));
+  function clearStroke() {
+    brush.getContext("2d").clearRect(0, 0, brush.width, brush.height);
+  }
+
+  async function finishStroke(event) {
+    if (strokePointer !== event.pointerId) return;
+    if (event.type === "pointerup") paint(event, false);
+    strokePointer = undefined;
+    if (brushMode !== "background") return;
+    const current = backgroundResult;
+    if (event.type !== "pointerup" || !current || isBusy()) {
+      clearStroke();
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await eraseBackgroundStroke(current.image, brush, current.background, cropRegion);
+      const branded = await applyBrand(image, current.brand);
+      await publishResult(branded, cropRegion);
+      backgroundResult = { ...current, image };
+      singleStatus.textContent = "Đã xóa vùng vừa tô. Bạn có thể tô tiếp hoặc tải ảnh.";
+    } catch (error) {
+      singleStatus.textContent = error.message;
+    } finally {
+      clearStroke();
+      setBusy(false);
+    }
+  }
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    brush.addEventListener(event, finishStroke);
+  }
   brushApply.addEventListener("click", () => brush.toBlob(async (mask) => {
     try {
       if (mask && original) await runSingle(original, await base64(mask, 512 * 1024));
@@ -243,9 +366,41 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   }));
 
+  $("crop-start").addEventListener("click", () => {
+    if (!fullResult || isBusy()) return;
+    stopBrush();
+    crop.setActive(true);
+    singleStatus.textContent = "Kéo trên ảnh kết quả để chọn vùng muốn giữ.";
+  });
+  $("crop-cancel").addEventListener("click", () => {
+    crop.setActive(false);
+    singleStatus.textContent = "Đã hủy chọn vùng cắt.";
+  });
+  async function updateCrop(region) {
+    if (!fullResult || isBusy()) return;
+    stopBrush();
+    crop.setActive(false);
+    setBusy(true);
+    try {
+      await publishResult(fullResult, region);
+      singleStatus.textContent = region ? "Đã cắt ảnh. Bạn có thể tải ảnh hoặc bỏ cắt." : "Đã khôi phục khung ảnh đầy đủ.";
+    } catch (error) {
+      singleStatus.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+  $("crop-apply").addEventListener("click", () => {
+    if (crop.selection) void updateCrop(combineCrop(cropRegion, crop.selection));
+  });
+  $("crop-reset").addEventListener("click", () => void updateCrop(undefined));
+
   function updateButtons() {
     $("reprocess").disabled = !original;
     brushToggle.disabled = !original;
+    backgroundBrush.disabled = !backgroundResult || !result;
+    $("crop-start").disabled = !fullResult;
+    $("crop-apply").disabled = !crop.selection;
     brushApply.disabled = brush.hidden || brushApply.dataset.painted !== "true";
   }
 
