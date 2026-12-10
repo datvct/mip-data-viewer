@@ -10,6 +10,256 @@ cd viewer
 ./crawl-viewer -host 0.0.0.0    # cho đồng nghiệp cùng mạng LAN mở bằng http://<IP-máy-này>:8765
 ```
 
+### Chạy website kèm xử lý ảnh
+
+Khi phát triển hoặc thử xử lý ảnh, chạy một lệnh ở thư mục gốc dự án:
+
+```bash
+./run-local.sh
+```
+
+Script tự tạo môi trường Python cục bộ cho `image-processor/`, cài OpenCV nếu cần,
+rồi chạy mã xử lý ảnh của repo này và website Go trong cùng terminal. Mở `http://localhost:8765`,
+đăng nhập và chọn **Xử lí ảnh sản phẩm** ở thanh bên. Nhấn `Ctrl+C` để dừng cả hai.
+Lần chạy đầu cần kết nối mạng để cài OpenCV. Có thể đổi cổng bằng
+`WEB_PORT=8766 IMAGE_PROCESSOR_PORT=8790 ./run-local.sh`. Dữ liệu website mặc định
+được lưu như trước trong `viewer/`; để thử bằng dữ liệu tạm, đặt
+`VIEWER_DATA_DIR=/tmp/crawl-viewer-dev`.
+
+Giao diện nhúng hỗ trợ xóa watermark, tách nền trắng hoặc
+trong suốt, kết hợp xóa watermark rồi tách nền; xử lý một ảnh hoặc một lô ảnh cục bộ,
+tải ảnh từ URL công khai, xem vùng nghi còn watermark, tô mask thủ công và dùng template
+logo trong batch. Tab **Theo website** cho tài khoản quản trị chọn một website đã nạp dữ liệu
+và chạy một lần để xử lý ảnh chính của các sản phẩm thuộc website đó. Giữ tab trình duyệt mở.
+Có thể chuyển giữa **Xử lý ảnh sản phẩm** và **Tiến độ catalog**. Trang catalog hiển thị thêm
+tiến độ batch ảnh đã mở cho website đang chọn.
+Viewer ưu tiên tải URL ảnh đã lưu trong bản ghi. Nếu cột ảnh chính trỏ tới `/media/…`,
+viewer tìm URL gốc trong danh sách ảnh của sản phẩm và ưu tiên ảnh trùng tên file.
+Khi chạy lại, hệ thống bỏ qua các ảnh đã lưu. Ảnh chỉ được lưu lên MinIO nếu bộ xử lý trả về kết quả
+đã qua kiểm tra residue; ảnh cần xem lại hoặc không nhận diện được sẽ không được đánh dấu
+đã xử lý. URL kết quả được ghi vào cột `content.processed_image_url` của chính dòng sản phẩm
+trong `viewer/data/sites/<site>.db`. Cột `image` vẫn lưu đường dẫn ảnh gốc. Khi nạp lại website,
+trình nhập giữ kết quả của sản phẩm có cùng mã bản ghi, URL trang và ảnh gốc. Các kết quả từ
+`viewer/data/processed-images.db` được chép vào dòng tương ứng khi viewer khởi động.
+
+Phần lưu kết quả cần `STORAGE_DRIVER=s3`, `S3_ENDPOINT`, `S3_PUBLIC_URL`, `S3_BUCKET`,
+`S3_ACCESS_KEY`, `S3_SECRET_KEY` và `S3_REGION` trong `.env`. Bucket phải tồn tại.
+`S3_PUBLIC_URL` là URL gốc dùng để tạo liên kết, còn quyền đọc do MinIO cấp.
+Prefix lưu ảnh lấy từ `S3_PREFIX`.
+`./run-local.sh` nạp cấu hình này tự động; Docker Compose truyền các biến MinIO vào viewer.
+Với bucket private, đăng nhập viewer rồi mở **Ảnh đã xử lý → Xem ảnh** trong chi tiết
+sản phẩm. Viewer đọc file bằng quyền MinIO của backend. Với website mới, phục vụ ảnh
+qua backend hoặc cấp quyền đọc công khai giới hạn ở prefix ảnh định xuất bản.
+
+OpenCV có sẵn trong cấu hình mặc định. Để dùng engine withoutBG,
+chạy `IMAGE_PROCESSOR_WITHOUTBG=1 ./run-local.sh`; lần đầu có thể mất thời gian cài
+dependency và tải model. Engine OpenCV tách nền cục bộ dạng best-effort. LaMa watermark
+cần cài theo `image-processor/README-standalone.md` hoặc chạy IOPaint riêng.
+
+### Dịch vụ xử lý ảnh
+
+`image-processor/` chạy bằng Python và phụ trách thuật toán, các engine, kiểm tra
+watermark còn sót và định dạng ảnh đầu ra. `service.py` công bố các engine cho
+giao diện qua `GET /capabilities`. Phần xử lý ảnh sử dụng `POST /inpaint` và
+`POST /background`. Viewer gọi các endpoint này qua
+`viewer/internal/imageprocessor`. Viewer tải ảnh nguồn, áp dụng quyền truy cập,
+lưu ảnh đạt kiểm tra lên MinIO và ghi URL vào dòng sản phẩm. n8n điều phối catalog
+qua API của viewer.
+
+Khi chỉnh thuật toán hoặc model, cập nhật `image-processor/`. Nếu thêm một
+engine cần xuất hiện trên web, khai báo lựa chọn trong `CAPABILITIES` ở
+`service.py`. Giữ hợp đồng HTTP tương thích để viewer dùng được bản mới.
+
+`./run-local.sh` chạy cả viewer và Python trong một terminal. Để chỉ chạy
+dịch vụ Python khi kiểm tra API xử lý ảnh, dùng `./run-local.sh --processor-only`.
+Docker Compose build dịch vụ từ cùng thư mục `image-processor/`. Cập nhật riêng service bằng
+`docker compose up -d --build --no-deps image-processor`.
+
+### Tạo catalog sản phẩm bằng n8n
+
+Hàng đợi chuẩn hóa nội dung và xử lý ảnh lấy các dòng sản phẩm đang hiển thị
+trong viewer (`kind=product`). Tin tức, bài viết và trang danh mục vẫn được lưu
+trong dữ liệu nguồn để tra cứu.
+
+Import `workflows/n8n-full-site-catalog.json` vào n8n. Tạo credential **Header Auth**
+cho node **Nhận sản phẩm** với tên header `X-Catalog-Token` và một token riêng.
+Gắn credential **OpenAI API** cho **Soạn nội dung OpenAI**, publish workflow rồi điền
+`CATALOG_N8N_WEBHOOK_URL` bằng **Production URL** và `CATALOG_N8N_TOKEN` bằng token
+đó trong `.env`. Khởi động lại viewer để nạp cấu hình.
+
+Để bấm chạy từ n8n, đặt thêm `CATALOG_JOB_TOKEN` trong `.env`. Mở **Cấu hình website**
+và điền URL viewer mà n8n truy cập được cùng mã website đã nạp. Gắn credential
+**Header Auth** vào node **Khởi chạy nội dung và ảnh** với tên `Authorization`
+và giá trị `Bearer <CATALOG_JOB_TOKEN>`. Chạy từ node **Chạy toàn website** và
+mở link ở **Kết quả khởi chạy** để theo dõi hai hàng đợi. Lượt khởi chạy nhận
+HTTP 202 ngay khi viewer đã đưa công việc vào hàng đợi.
+
+Hàng đợi ảnh catalog dùng **Tự động (OpenCV + LaMa)**. Ảnh gốc đã qua kiểm tra
+mà không cần chỉnh được lưu dưới dạng WebP để có URL xuất sang website.
+Với ảnh từng có trạng thái **Không nhận diện dấu**, dùng nút
+**Kiểm tra lại ảnh chưa lưu** trong thẻ ảnh của catalog.
+
+Để bắt đầu từ viewer, mở **Tiến độ catalog**, chọn website và bấm **Xử lý dữ liệu**.
+Viewer gửi webhook n8n ở nền ngay sau khi nhận yêu cầu. Bạn có thể rời trang
+trong lúc nội dung và ảnh đang xử lý. Nút này dùng phiên quản trị của viewer
+và chỉ cần cấu hình webhook ở chiều viewer gọi n8n.
+Viewer gom tối đa 5 sản phẩm vào mỗi webhook và chờ kết quả lô trước khi gửi lô tiếp.
+n8n đưa sản phẩm vào **Lặp theo lô nội dung**, gọi **Soạn nội dung OpenAI** song song tối đa
+3 sản phẩm mỗi vòng rồi trả cả lô qua cổng **done**. Viewer ghép bản nháp
+theo mã tác vụ và ghi các kết quả nhận được trong cùng một giao dịch. Dịch vụ ảnh chạy nền
+song song. Với lô 5, luồng bình thường dùng 200 lượt gọi webhook cho 1.000 sản
+phẩm đang chờ và 400 lượt cho 2.000 sản phẩm. Mỗi sản phẩm vẫn có lượt xử lý
+AI riêng. Viewer mặc định nghỉ 500 ms giữa các lô.
+
+Node **Soạn nội dung OpenAI** mặc định dùng `gpt-6-luna`, đặt `reasoning.effort`
+là `none` và giới hạn 6.000 token đầu ra. Mỗi lượt nhận mô tả, toàn bộ thông số
+và văn bản theo thứ tự trang nguồn nếu có để đối chiếu tên nhóm và ngữ cảnh.
+Mô tả được viết gọn theo lượng dữ kiện. Xem `body.usage.input_tokens` và
+`body.usage.output_tokens` trong output của node để đối chiếu chi phí.
+
+`job_id` là ID hàng đợi, ví dụ `"1"`, `"2"`, `"3"`. Viewer gửi theo thứ tự ID
+và giữ lại ID cũ khi thử lại. Một lượt mới có thể bỏ qua ID của sản phẩm đã xong.
+Publish lại workflow trước khi khởi động viewer mới để webhook nhận được ID dạng số.
+
+`CATALOG_N8N_BATCH_SIZE` nhận giá trị từ 1 đến 5. Import và publish workflow
+mới để dùng lô nhiều sản phẩm. Đặt `1` nếu vẫn dùng workflow một sản phẩm hoặc
+gặp giới hạn thấp từ nhà cung cấp AI. Dùng `CATALOG_N8N_BATCH_INTERVAL_MS`
+để điều chỉnh khoảng nghỉ giữa các lô.
+
+Workflow xem trước `workflows/n8n-product-content.json` nhận một sản phẩm qua
+POST JSON. Gắn **Header Auth** cho node **Nhận sản phẩm thử**. Payload mẫu
+là `{"title":"Cảm biến A1","sku":"A1","description":"Cảm biến 24 V"}`. Bạn có
+thể gửi thêm thông số, `source_body` (văn bản theo thứ tự trang) và
+`processed_image_url` để nhận lại cùng bản nháp.
+Phản hồi xem trước cũng trả `usage` của OpenAI để kiểm tra token cho một sản phẩm.
+
+Để hệ thống khác khởi chạy tự động, đặt `CATALOG_JOB_TOKEN` riêng trong `.env`
+và gửi request từ server hoặc terminal:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8765/api/jobs/catalog \
+  -H "Authorization: Bearer $CATALOG_JOB_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"site":"lidinco.com"}'
+```
+
+Request nhận HTTP 202 cùng `status_url`. Gọi GET đường dẫn đó với cùng token
+để xem tiến độ. Webhook n8n dùng token riêng với chiều gọi từ viewer sang n8n.
+
+Kết quả được ghép vào cùng dòng theo mã sản phẩm và phiên bản nguồn trong
+catalog. Ảnh đạt bước kiểm tra được tải lên MinIO. URL vào cột
+`products.processed_image_url` trong catalog và `content.processed_image_url`
+trong `viewer/data/sites/<site>.db`. Model viết nội dung tiếng Việt cho người
+mua thiết bị công nghiệp và trả tên sản phẩm, mô tả ngắn, bài Markdown, tiêu đề SEO
+và mô tả SEO. Viewer lấy bảng thông số từ dữ liệu nguồn. Dữ kiện mâu thuẫn hoặc
+thiếu ngữ cảnh được giữ trong mô tả với cách diễn đạt thể hiện đúng nội dung nguồn
+và phần chưa rõ. Bản nháp cần xác định lại sản phẩm hoặc vi phạm định dạng biên
+tập được đưa vào **Cần kiểm tra**. Sau khi publish workflow mới, dùng
+**Viết lại mục cần xem lại** ở thẻ nội dung để xử lý lại các bản nháp cũ đang
+chờ kiểm tra khi hàng đợi nội dung đã chạy xong.
+Webhook gửi và trả `product` cùng `source`. AI chỉ nhận phần dữ kiện cần biên tập.
+Viewer lưu bản chụp dữ liệu sản phẩm gốc và thông tin nguồn vào `source_snapshot_json`
+khi lưu kết quả nội dung. Cột `source_payload_json` trong bảng `products` giữ bản ghi
+crawler đầy đủ, gồm nội dung nguồn, dữ liệu đã trích xuất và metadata gốc. Viewer
+lưu phần này theo phiên bản sản phẩm và tự bổ sung cho kết quả cũ còn khớp với
+dữ liệu nguồn khi khởi động. Payload gốc chỉ nằm trong DB catalog. URL ảnh đã xử
+lý dùng cột `processed_image_url` và ảnh nguồn nằm trong `original_image` cùng
+`source_snapshot_json`.
+Trong PostgreSQL, dùng `crawl_catalog.products` để rà tất cả kết quả và
+`crawl_catalog.publishable_products` để đọc những dòng đã đủ nội dung và URL
+ảnh đã đạt. Các giới hạn ký tự trong prompt là quy ước biên tập cho catalog.
+
+#### Dữ liệu cho website mới
+
+Đọc `crawl_catalog.website_products` để lấy các sản phẩm đã đủ nội dung, ảnh,
+mã hàng, thương hiệu và danh mục website. Trường `category` giữ nhãn nguồn.
+`website_category_path_json` là mảng các cấp danh mục, mỗi cấp có `name` và
+`slug`, theo thứ tự từ nhóm đến danh mục con.
+`document_urls_json` là danh sách URL tài liệu đính kèm lấy từ nguồn và lưu theo
+sản phẩm. Sản phẩm không có tài liệu trả mảng rỗng. Trang **Xem trước catalog**
+hiển thị các link này dưới mục **Tài liệu đính kèm**.
+`product_details_json` lấy nguyên văn Model, Xuất xứ, Hãng sản xuất và Bảo hành
+từ thông số nguồn khi có. Mỗi mục có `key`, `name` và `value`. Model và mã hàng
+được lưu riêng. Bảng thông số đầy đủ vẫn có trong `specifications_json`.
+`processed_image_urls_json` là danh sách ảnh đã xử lý theo thứ tự gallery.
+`image_url` là ảnh chính. Trang **Xem trước catalog** hiển thị kết quả từng ảnh và
+có thể chạy riêng sản phẩm đang xem. Ảnh đã lưu được dùng lại khi xử lý tiếp.
+
+Viewer chuẩn hóa bằng quy tắc ở `internal/catalog/taxonomy.txt` và chuyển đường
+dẫn danh mục cho n8n để viết đúng ngữ cảnh. Sản phẩm có nhiều nhóm mâu thuẫn hoặc
+thiếu dữ liệu phân loại được giữ trong catalog để kiểm tra trước khi xuất.
+Sau khi bổ sung quy tắc, khởi động lại viewer và mở trang catalog để đồng bộ
+danh mục mới cho những dòng đã có. Nội dung đã hoàn tất vẫn dùng lại được.
+Số lượng hàng lấy từ hệ thống kho của website đích.
+
+```sql
+SELECT product_key, sku, brand, website_category_path_json::jsonb AS category_path,
+       title, description, short_description, seo_title, meta_description, image_url,
+       specifications_json::jsonb AS specifications,
+       document_urls_json::jsonb AS document_urls,
+       processed_image_urls_json::jsonb AS image_urls,
+       product_details_json::jsonb AS product_details
+FROM crawl_catalog.website_products
+WHERE site = 'lidinco.com';
+```
+
+Trong viewer, vào **Tiến độ catalog** bằng tài khoản quản trị để xem phần trăm
+nội dung và ảnh theo từng website. Trang tự cập nhật, hiển thị số kết quả đạt,
+còn chờ, cần xem lại và lỗi. Dùng nút trên từng thẻ để bắt đầu hoặc tạm dừng riêng
+nội dung và ảnh. Viewer lưu xong lô nội dung hoặc ảnh đang xử lý trước khi
+ngừng nhận việc mới. Trạng thái tạm dừng được giữ trong catalog sau khi mở lại
+viewer. Bấm **Tiếp tục** để xử lý phần còn chờ. Bấm vào sản phẩm trong danh sách
+**Cần kiểm tra** để mở bản ghi nguồn.
+
+Khi một sản phẩm lỗi trong lô có kết quả hợp lệ, viewer ghi lỗi cho sản phẩm đó
+và xử lý các lô tiếp theo. Với lỗi AI tạm thời, viewer lưu các bản nháp đã
+nhận và chỉ gửi lại các sản phẩm cần thử lại, tối đa hai lần với khoảng chờ
+tăng dần. Nếu lô đã có bản nháp hợp lệ, sản phẩm vẫn lỗi sau hai lần thử lại
+được đưa vào danh sách cần kiểm tra để viewer chạy tiếp các lô sau.
+HTTP 429 từ webhook cũng được thử lại tối đa hai lần và tôn trọng
+`Retry-After` đến 30 giây. Lỗi credential, mất kết nối webhook hoặc phản hồi
+thiếu kết quả sẽ tạm dừng để kiểm tra. Sau khi xử lý lỗi hoặc khởi động lại
+viewer, bấm **Chạy catalog** hoặc gửi lại request cho cùng website. Viewer dùng
+lại các bản ghi đã hoàn tất và cùng phiên bản dữ liệu. Nếu catalog còn thiếu URL
+ảnh nhưng dòng sản phẩm nguồn đã lưu URL MinIO khớp với ảnh gốc hiện tại, viewer
+dùng lại URL đó cho catalog. Các dòng đã đồng bộ và không đổi được bỏ qua ở bước
+đồng bộ danh sách, nên lượt chạy lại không ghi lại nội dung và URL ảnh đã lưu.
+
+Khi deploy, giữ `viewer/data` trên volume lưu bền cho dữ liệu crawl nguồn.
+Chạy một instance viewer phụ trách các hàng đợi. Các tác vụ đang chờ có thể
+tiếp tục từ trang quản lý sau khi khởi động lại.
+
+#### Lưu catalog vào PostgreSQL
+
+Đặt `CATALOG_DATABASE_URL` trong `.env` bằng connection URL của PostgreSQL và
+khởi động lại viewer. Viewer tạo schema `crawl_catalog` trong database đó.
+Tài khoản kết nối cần quyền tạo schema, bảng và view. Tất cả website dùng chung
+`crawl_catalog.products` và trường `site` để tìm dữ liệu theo website.
+
+Nếu cần một PostgreSQL riêng cho catalog, đặt `CATALOG_POSTGRES_PASSWORD` trong
+`.env` rồi chạy từ thư mục gốc:
+
+```bash
+docker compose up -d catalog-postgres
+```
+
+Database và tài khoản đều là `catalog`. Với `./run-local.sh`, dùng
+`postgres://catalog:MAT_KHAU@127.0.0.1:5433/catalog?sslmode=disable`.
+Nếu viewer chạy trong Compose, dùng host `catalog-postgres` và cổng `5432`.
+Nếu mật khẩu có ký tự đặc biệt, mã hóa chúng theo định dạng URL.
+
+Mở **Tiến độ catalog** và chạy lại từng website cần dùng. Lần đầu một website
+được đưa sang PostgreSQL, viewer tự chép kết quả từ
+`viewer/data/catalogs/<site>.db` nếu có. Bản nháp và URL ảnh đã hoàn tất được
+dùng lại khi phiên bản nguồn còn khớp. File SQLite gốc vẫn có thể dùng để đối chiếu.
+Khi `CATALOG_DATABASE_URL` để trống, viewer dùng catalog SQLite theo website.
+
+```sql
+SELECT source_id, title, image_url
+FROM crawl_catalog.publishable_products
+WHERE site = 'lidinco.com';
+```
+
 ## Khi có dump mới
 
 1. Chép dữ liệu vào `DUM_MIP/<tên-site>/`. Bộ nạp đọc được hai dạng:
@@ -25,14 +275,66 @@ Muốn nạp lại tất cả thì dùng `python3 viewer/importer.py --force` (k
 
 ## Cấu trúc
 
+### Backend Go
+
+```text
+viewer/
+├── main.go                    Điểm vào, nhúng giao diện tĩnh
+└── internal/
+    ├── server/                Khởi động, nối các package, route duyệt dữ liệu và phục vụ giao diện
+    ├── auth/                  Tài khoản, mật khẩu, cookie và phân quyền
+    ├── source/                SQLite nguồn, nhóm ngành, tìm kiếm và đọc sản phẩm
+    ├── ingest/                Tải dump lên, chạy importer.py và theo dõi lượt nạp
+    ├── images/                Xử lý ảnh sản phẩm, MinIO và ghi kết quả vào SQLite
+    ├── imageprocessor/        Client HTTP gọi dịch vụ xử lý ảnh Python
+    ├── catalog/               Hàng đợi catalog, gửi dữ liệu đến n8n và theo dõi tiến độ
+    └── httpx/                 Tiện ích HTTP dùng chung
+```
+
+Đọc `internal/server/run.go` để biết các package được nối như thế nào. Route catalog
+bắt đầu ở `internal/catalog/http.go`, worker nội dung ở `content.go`, phần gọi
+n8n ở `n8n.go`, câu lệnh lưu catalog ở `store.go` và setup PostgreSQL ở
+`postgres.go`. Luồng ảnh sản phẩm bắt đầu
+ở `internal/images/products_http.go`, gọi nghiệp vụ trong `products.go`, rồi lưu
+qua `minio.go` và `store.go`. Thuật toán xử lý ảnh nằm ở dịch vụ `image-processor/`
+tại thư mục gốc của repo.
+
+### Giao diện viewer
+
+```text
+viewer/static/
+├── index.html              Khung ứng dụng và ngăn chi tiết sản phẩm
+├── login.html              Trang đăng nhập
+├── app.js                  Chọn màn hình theo URL và khởi động giao diện
+├── app.css                 Nạp các stylesheet theo thứ tự ưu tiên
+├── styles/                 CSS chung và CSS từng màn hình
+└── ui/
+    ├── core/               DOM, gọi API, định dạng, URL và trạng thái dùng chung
+    ├── components/         Thanh bên, khung điều khiển và chi tiết sản phẩm
+    └── pages/
+        ├── browse/         Thông tin website, bộ lọc, danh sách và phân trang
+        ├── images/         Sửa ảnh lẻ, xử lý lô cục bộ và xử lý theo website
+        ├── catalog.js      Tiến độ nội dung và ảnh
+        ├── imports.js      Nạp dữ liệu
+        ├── account.js      Quản lý tài khoản
+        └── overview.js     Tổng quan
+```
+
+Giao diện dùng JavaScript module của trình duyệt. Khi sửa phần xử lý ảnh trên
+web, bắt đầu ở `ui/pages/images/index.js`. File `template.js` chứa bố cục của
+ba chế độ và `styles.css` chứa CSS trang ảnh. Sau khi sửa, chạy lại
+`./run-local.sh` hoặc build lại bằng `viewer/build.sh` để nhúng các file mới.
+
+### Dữ liệu
+
 | Thành phần | Vai trò |
 |---|---|
 | `importer.py` | Đọc dump `.sql.gz` dạng stream (không giải nén ra đĩa) và ghi ra `data/sites/<site>.db` (SQLite + chỉ mục tìm kiếm FTS5). |
 | `normalize.py` | Chuẩn hoá dữ liệu giữa các site có cấu trúc khác nhau (xem bên dưới). |
 | `site_defaults.json` | Hãng mặc định cho website của chính hãng (Swan, UNI-T, Winsen…). Sửa xong chạy `python3 viewer/importer.py --harmonize-only`. |
 | `groups.json` | Danh sách nhóm ngành và đơn vị, theo bảng gốc. `site: null` nghĩa là chưa có dữ liệu. |
-| `main.go` + `static/` | Máy chủ web viết bằng Go. Giao diện được nhúng vào file chạy `crawl-viewer`. |
-| `build.sh` | Build lại `crawl-viewer` sau khi sửa `main.go` hoặc `static/`. Cần Go và clang. |
+| `static/` | Giao diện được nhúng vào file chạy `crawl-viewer`. |
+| `build.sh` | Build lại `crawl-viewer` sau khi sửa code Go hoặc `static/`. Cần Go và clang. |
 
 ## Chuẩn hoá dữ liệu (migration)
 

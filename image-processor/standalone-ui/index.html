@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Xử lý ảnh sản phẩm</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main>
+  <h1>Xử lý ảnh sản phẩm</h1>
+  <nav aria-label="Chế độ xử lý">
+    <button type="button" data-panel="single" aria-pressed="true">Một ảnh</button>
+    <button type="button" data-panel="batch" aria-pressed="false">Xử lý theo lô</button>
+  </nav>
+  <label class="engine">Công cụ
+    <select id="engine">
+      <option value="hybrid">Tự động · OpenCV + LaMa</option>
+      <option value="opencv">OpenCV</option>
+      <option value="lama">LaMa qua Simple LaMa</option>
+      <option value="iopaint">LaMa qua IOPaint</option>
+    </select>
+  </label>
+  <section id="single">
+    <form id="source-form" class="source">
+      <label for="source-url">Link ảnh gốc</label>
+      <input id="source-url" type="url" required maxlength="5000" placeholder="https://example.com/anh.jpg">
+      <button type="submit">Xử lý từ link</button>
+    </form>
+    <div class="comparison">
+      <figure>
+        <figcaption>Ảnh gốc</figcaption>
+        <div class="preview"><span id="original-placeholder">Chọn ảnh hoặc dán link</span><div class="frame"><img id="original" alt="Ảnh gốc" hidden></div></div>
+        <label class="file">Chọn ảnh từ máy <input id="single-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      </figure>
+      <figure>
+        <figcaption>Kết quả</figcaption>
+        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame"><img id="result" alt="Ảnh sau xử lý" hidden><div id="review-regions" aria-hidden="true" hidden></div></div></div>
+        <div class="actions"><a id="download" class="button" download hidden>Tải ảnh</a></div>
+      </figure>
+    </div>
+    <div class="actions">
+      <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>
+      <button id="brush-toggle" type="button" disabled>Tô vùng còn sót</button>
+      <button id="brush-apply" type="button" hidden disabled>Xử lý vùng đã tô</button>
+      <button id="review-toggle" type="button" hidden>Ẩn vùng nghi còn dấu</button>
+    </div>
+    <p id="single-status" role="status"></p>
+  </section>
+  <section id="batch" hidden>
+    <form id="batch-form" class="batch-setup">
+      <label>Ảnh cần xử lý <input id="batch-files" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+      <label>Mẫu logo (tùy chọn) <input id="template" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <div class="actions"><button type="submit">Xử lý lô</button><button id="stop" type="button" disabled>Dừng sau ảnh hiện tại</button></div>
+    </form>
+    <p id="batch-status" role="status"></p>
+    <ul id="batch-results"></ul>
+  </section>
+  <canvas id="brush" aria-label="Tô vùng watermark bằng chuột" hidden></canvas>
+</main>
+</body>
+</html>

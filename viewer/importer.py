@@ -9,6 +9,7 @@ Kết quả: viewer/data/sites/<site>.db. Dump được đọc dạng stream (kh
 Nội dung chi tiết (body, metadata, imageUrls) được nén zlib trong bảng `body` (cột `blob`, `clean`).
 """
 import argparse
+import fcntl
 import gzip
 import json
 import os
@@ -18,12 +19,14 @@ import sys
 import time
 import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DUMPS = ROOT.parent / 'DUM_MIP'
 OUT = ROOT / 'data' / 'sites'
 SCHEMA_VERSION = 4
+PROCESSED_IMAGE_COLUMNS = ('processed_image_url', 'processed_image_key', 'processed_image_source')
 sys.path.insert(0, str(ROOT))
 import normalize as N  # noqa: E402
 import quality as Q  # noqa: E402
@@ -147,6 +150,44 @@ CREATE TABLE brands AS SELECT brand AS name, count(*) AS n, sum(kind='product') 
   FROM content WHERE visible = 1 AND brand IS NOT NULL AND brand <> '' GROUP BY brand ORDER BY n DESC;
 ANALYZE;
 """
+
+
+def publish_site_db(tmp: Path, final: Path):
+    """Carry processed images forward by product identity, since row IDs may change."""
+    with open(str(final) + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with closing(sqlite3.connect(tmp.resolve().as_uri(), uri=True)) as con, con:
+            for column in PROCESSED_IMAGE_COLUMNS:
+                con.execute(f'ALTER TABLE content ADD COLUMN {column} TEXT')
+            if final.exists():
+                con.execute('ATTACH DATABASE ? AS previous', (final.resolve().as_uri() + '?mode=ro',))
+                previous_columns = {c[1] for c in con.execute('PRAGMA previous.table_info(content)')}
+                if set(PROCESSED_IMAGE_COLUMNS) <= previous_columns:
+                    con.execute("""
+                        CREATE TEMP TABLE saved_images (
+                            page_url TEXT NOT NULL, cid TEXT NOT NULL, image TEXT NOT NULL,
+                            result_url TEXT, object_key TEXT, source_url TEXT,
+                            PRIMARY KEY (page_url, cid, image)
+                        ) WITHOUT ROWID
+                    """)
+                    con.execute("""
+                        INSERT OR IGNORE INTO saved_images
+                        SELECT url, coalesce(cid,''), coalesce(image,''),
+                               processed_image_url, processed_image_key, processed_image_source
+                        FROM previous.content
+                        WHERE kind='product' AND visible=1 AND url<>'' AND processed_image_url<>''
+                        ORDER BY id
+                    """)
+                    con.execute("""
+                        UPDATE content SET processed_image_url=s.result_url,
+                                           processed_image_key=s.object_key,
+                                           processed_image_source=s.source_url
+                        FROM saved_images s
+                        WHERE content.kind='product' AND content.visible=1
+                          AND content.url=s.page_url AND coalesce(content.cid,'')=s.cid
+                          AND coalesce(content.image,'')=s.image
+                    """)
+        os.replace(tmp, final)
 
 
 def prepass(dump: Path, limit=5000):
@@ -394,7 +435,7 @@ def import_dump(dump_path: str, out_dir: str):
     con.commit()
     con.execute('VACUUM') if rid < 200000 else None
     con.close()
-    os.replace(tmp, final)
+    publish_site_db(tmp, final)
     if merged:
         # bản "<site>-products" riêng lúc trước giờ đã nằm trong db này -> xoá để không hiện 2 mục
         (Path(out_dir) / f'{key}-products.db').unlink(missing_ok=True)
@@ -625,7 +666,7 @@ def import_jsonl(src_path: str, out_dir: str):
     con.commit()
     con.execute('VACUUM')
     con.close()
-    os.replace(tmp, final)
+    publish_site_db(tmp, final)
     return key, len(rows), time.time() - t0
 
 

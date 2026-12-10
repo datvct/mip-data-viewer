@@ -1,0 +1,4 @@
+/.venv/
+/.venv-lama/
+/.venv-withoutbg/
+/__pycache__/

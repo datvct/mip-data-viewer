@@ -1,0 +1,43 @@
+.catalog-dashboard { width: min(1120px, 100%); margin: 0 auto; }
+.catalog-dashboard h2 { margin: 0; font-size: 16px; }
+.catalog-header { margin-bottom: 18px; }
+.catalog-header h1 { margin-bottom: 12px; }
+.catalog-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+#catalogSync { margin: 8px 0 0; }
+#catalogSync:empty { display: none; }
+.catalog-toolbar label { display: grid; gap: 4px; color: var(--steel); font-size: 13px; }
+.catalog-toolbar select { min-height: 36px; width: min(260px, 75vw); padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+#catalogFeedback:empty { display: none; }
+.catalog-kpis, .catalog-task-grid { display: grid; gap: 12px; margin-bottom: 14px; }
+.catalog-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.catalog-kpis .card { display: grid; align-content: start; gap: 3px; }
+.catalog-kpis span, .catalog-kpis small { color: var(--steel); }
+.catalog-kpis strong, .catalog-task-count strong { font-size: clamp(23px, 3vw, 32px); font-variant-numeric: tabular-nums; line-height: 1.25; }
+.catalog-task-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.catalog-task header, .catalog-issues header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.catalog-task { display: flex; flex-direction: column; }
+.catalog-task-count { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+.catalog-task-count span { color: var(--steel); font-size: 13px; }
+.catalog-task progress { display: block; width: 100%; height: 10px; accent-color: var(--accent); }
+.catalog-task-counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin: 12px 0 0; }
+.catalog-task-counters div { display: grid; align-content: start; gap: 4px; padding: 8px; border-radius: 8px; background: var(--sunk); }
+.catalog-task-counters dt { color: var(--steel); font-size: 12px; line-height: 1.35; }
+.catalog-task-counters dd { margin: 0; font-size: 16px; font-weight: 600; }
+.catalog-task > .small { margin: 8px 0 0; color: var(--steel); overflow-wrap: anywhere; }
+.catalog-error { padding: 9px 10px; margin: 12px 0 0; border: 1px solid var(--line); border-radius: 8px; color: var(--bad); background: var(--sunk); overflow-wrap: anywhere; font-size: 13px; }
+.catalog-task-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 14px; margin-top: auto; }
+.catalog-task-actions small { color: var(--steel); }
+.catalog-task-actions .btn { min-height: 36px; }
+.catalog-issues { margin-top: 16px; }
+.catalog-issues ul { display: grid; gap: 0; margin: 10px 0 0; padding: 0; list-style: none; }
+.catalog-issues li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.catalog-issues li p { margin: 5px 0 0; }
+.catalog-source-link { padding-left: 0; text-align: left; font-weight: 600; color: var(--accent); }
+.catalog-issue-badges, .catalog-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 5px 0 0; }
+.catalog-pager { justify-content: center; margin-top: 12px; }
+@media (max-width: 720px) {
+  .catalog-task-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 500px) {
+  .catalog-kpis { grid-template-columns: 1fr; }
+}

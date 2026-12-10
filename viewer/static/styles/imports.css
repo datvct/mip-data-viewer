@@ -1,0 +1,31 @@
+/* ---------- nạp dữ liệu ---------- */
+.t-import { gap: 8px; align-items: center; color: var(--accent) !important; }
+.t-import svg { width: 17px; height: 17px; }
+.imp-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.drop { display: grid; justify-items: center; gap: 4px; padding: 28px 16px; border: 2px dashed var(--line); border-radius: 12px; background: var(--sunk); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop svg { width: 30px; height: 30px; color: var(--accent); margin-bottom: 4px; }
+.drop b { font-weight: 600; overflow-wrap: anywhere; }
+.drop span { color: var(--steel); font-size: 13.5px; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop.bad { border-color: var(--bad); }
+.drop.bad span { color: var(--bad); }
+.imp-fields { display: grid; gap: 12px; margin-top: 16px; }
+.imp-fields label { display: grid; gap: 5px; font-size: 13.5px; font-weight: 500; }
+.imp-fields small { color: var(--steel); font-weight: 400; }
+.imp-fields input, .imp-fields select { height: 38px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: var(--surface); font-size: 14px; }
+.imp-fields input:focus, .imp-fields select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.imp-fields .btn.primary { justify-self: start; height: 40px; padding: 0 18px; }
+.imp-warn { margin: 0; font-size: 13.5px; padding: 9px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.pbar { height: 8px; border-radius: 999px; background: var(--sunk); overflow: hidden; margin-top: 16px; }
+.pbar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.ok-t { color: var(--ok); font-weight: 500; }
+.imp-job h4 { display: flex; gap: 8px; align-items: center; }
+.jobline { margin: 0 0 6px; overflow-wrap: anywhere; }
+.jobstage { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 14px; flex-wrap: wrap; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+.joblog summary { cursor: pointer; color: var(--accent); font-size: 13.5px; }
+.joblog pre { max-height: 260px; margin-top: 8px; }
+@media (max-width: 980px) { .imp-grid { grid-template-columns: 1fr; } }
+#impList .btn, #impList th { white-space: nowrap; }

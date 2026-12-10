@@ -1,0 +1,109 @@
+export const imageToolsTemplate = `<div class="mip-image-tools">
+  <h1>Xử lý ảnh sản phẩm</h1>
+  <nav aria-label="Chế độ xử lý">
+    <button type="button" data-panel="single" aria-pressed="true">Một ảnh</button>
+    <button type="button" data-panel="batch" aria-pressed="false">Xử lý theo lô</button>
+    <button type="button" data-panel="products" aria-pressed="false">Theo website</button>
+    <a class="btn" id="image-catalog-link" href="#/?view=catalog">Theo dõi catalog</a>
+  </nav>
+  <label class="engine" id="watermark-engine-control">Công cụ xóa watermark
+    <select id="engine">
+      <option value="">Mặc định của dịch vụ</option>
+    </select>
+  </label>
+  <section id="single">
+    <div class="operation-controls">
+      <label>Thao tác
+        <select id="image-operation">
+          <option value="watermark">Xóa watermark</option>
+          <option value="combined">Xóa watermark + tách nền</option>
+          <option value="white">Nền trắng</option>
+          <option value="transparent">Nền trong suốt</option>
+        </select>
+      </label>
+      <label id="background-engine-control" hidden>Công cụ tách nền
+        <select id="background-engine">
+          <option value="">Mặc định của dịch vụ</option>
+        </select>
+      </label>
+      <label id="combined-background-control" hidden>Nền đầu ra
+        <select id="combined-background">
+          <option value="transparent">Trong suốt</option>
+          <option value="white">Trắng</option>
+        </select>
+      </label>
+      <p id="background-engine-note" hidden></p>
+    </div>
+    <form id="source-form" class="source">
+      <label for="source-url">Link trực tiếp đến ảnh gốc (JPG, PNG hoặc WebP)</label>
+      <input id="source-url" type="url" required maxlength="5000" placeholder="https://example.com/anh.jpg" title="Dán địa chỉ file ảnh, không phải đường dẫn trang sản phẩm.">
+      <button type="submit">Xử lý từ link</button>
+    </form>
+    <div class="comparison">
+      <figure>
+        <figcaption>Ảnh gốc</figcaption>
+        <div class="preview"><span id="original-placeholder">Chọn ảnh hoặc dán link</span><div class="frame"><img id="original" alt="Ảnh gốc" hidden></div></div>
+        <label class="file">Chọn ảnh từ máy <input id="single-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      </figure>
+      <figure>
+        <figcaption>Kết quả</figcaption>
+        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><div id="review-regions" aria-hidden="true" hidden></div></div></div>
+        <div class="actions"><a id="download" class="button" download hidden>Tải ảnh</a></div>
+      </figure>
+    </div>
+    <div class="actions">
+      <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>
+      <button id="brush-toggle" type="button" disabled>Tô vùng còn sót</button>
+      <button id="brush-apply" type="button" hidden disabled>Xử lý vùng đã tô</button>
+      <button id="review-toggle" type="button" hidden>Ẩn vùng nghi còn dấu</button>
+    </div>
+    <p id="single-status" role="status"></p>
+  </section>
+  <section id="batch" hidden>
+    <form id="batch-form" class="batch-setup">
+      <label>Ảnh cần xử lý <input id="batch-files" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+      <label>Mẫu logo (tùy chọn) <input id="template" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <div class="actions"><button type="submit">Xử lý lô</button><button id="stop" type="button" disabled>Dừng sau ảnh hiện tại</button></div>
+    </form>
+    <p id="batch-status" role="status"></p>
+    <ul id="batch-results"></ul>
+  </section>
+  <section id="products" hidden>
+    <div class="product-batch-setup">
+      <label>Website
+        <select id="product-site" disabled><option value="">Đang tải website…</option></select>
+      </label>
+      <button type="button" id="refresh-product-site" disabled>Tải lại sản phẩm</button>
+      <button type="button" id="process-product-site" class="product-primary" disabled>Chạy xử lý ảnh</button>
+      <button type="button" id="stop-product-site" hidden>Dừng sau ảnh hiện tại</button>
+    </div>
+    <div id="product-run-summary" class="product-run-summary" hidden>
+      <dl class="product-run-metrics">
+        <div><dt>Lưu mới</dt><dd id="product-count-saved">0</dd></div>
+        <div><dt>Đã có kết quả</dt><dd id="product-count-existing">0</dd></div>
+        <div><dt>Chưa lưu</dt><dd id="product-count-review">0</dd></div>
+        <div><dt>Lỗi</dt><dd id="product-count-failed">0</dd></div>
+      </dl>
+      <label class="product-progress-label" for="product-progress">Tiến độ <span id="product-progress-count"></span></label>
+      <progress id="product-progress" value="0" max="1"></progress>
+    </div>
+    <p id="product-batch-status" role="status"></p>
+    <div id="product-batch-list"><p class="product-empty">Chọn website để xem ảnh sản phẩm.</p></div>
+    <div class="product-batch-paging">
+      <button type="button" id="product-page-prev" disabled>Trang trước</button>
+      <span id="product-page-label"></span>
+      <button type="button" id="product-page-next" disabled>Trang sau</button>
+    </div>
+    <dialog id="product-image-dialog" aria-labelledby="product-image-title">
+      <div class="product-dialog-header">
+        <h2 id="product-image-title"></h2>
+        <form method="dialog"><button type="submit">Đóng</button></form>
+      </div>
+      <div id="product-image-comparison" class="product-image-pair"></div>
+      <div class="product-dialog-actions">
+        <a id="product-result-download" class="button" download>Tải ảnh đã xử lý</a>
+      </div>
+    </dialog>
+  </section>
+  <canvas id="brush" aria-label="Tô vùng watermark bằng chuột" hidden></canvas>
+</div>`;

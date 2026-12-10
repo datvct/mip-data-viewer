@@ -1,0 +1,60 @@
+/* ---------- trang tổng quan ---------- */
+.ov-hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin: 18px 0 26px; overflow: hidden; }
+.ov-main { padding: 24px 28px; border-right: 1px solid var(--line); }
+.ov-big { font-size: 46px; line-height: 1; font-weight: 700; letter-spacing: -.03em; }
+.ov-big-label { color: var(--steel); margin: 8px 0 22px; font-size: 15px; }
+.ov-big-label b { color: var(--ink); }
+.ov-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--sunk); gap: 2px; }
+.ov-bar i, .ov-legend i { display: block; }
+.ov-bar .p, .ov-legend .p { background: var(--accent); }
+.ov-bar .o, .ov-legend .o { background: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
+.ov-bar .h, .ov-legend .h { background: var(--idle); }
+.ov-legend { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.ov-legend li { display: flex; align-items: center; gap: 9px; }
+.ov-legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.ov-legend b { margin-left: auto; font-weight: 600; }
+.ov-note { color: var(--steel); font-size: 13px; margin: 14px 0 0; }
+.ov-note.foot { margin: 4px 0 0; max-width: 90ch; }
+.ov-full { padding: 24px 28px; background: color-mix(in srgb, var(--sunk) 45%, var(--surface)); }
+.ov-full h3 { margin: 0 0 16px; font-size: 15px; font-weight: 600; }
+.meter { display: grid; grid-template-columns: 78px minmax(0, 1fr) 128px; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 14px; }
+.m-label { color: var(--ink); }
+.m-track { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.m-track i { display: block; height: 100%; border-radius: 999px; }
+.m-track .hi { background: var(--ok); } .m-track .mid { background: var(--warn); } .m-track .lo { background: var(--bad); }
+.m-val { text-align: right; white-space: nowrap; }
+.m-val small { color: var(--steel); font-size: 12px; margin-left: 4px; }
+
+.bh-title { flex: 1; min-width: 0; }
+.bh-title h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.bh-title h3 a { color: var(--ink); }
+.bh-meta { font-size: 13px; color: var(--steel); }
+.bh-meta b { color: var(--ink); }
+.ov-rows td { vertical-align: middle; }
+.ov-rows .sub { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nprod { min-width: 150px; }
+.nprod b { font-size: 15px; font-weight: 600; }
+.nbar { display: block; height: 4px; margin: 6px 0 0 auto; width: 110px; background: var(--sunk); border-radius: 999px; overflow: hidden; }
+.nbar i { display: block; height: 100%; margin-left: auto; background: var(--accent); border-radius: 999px; }
+.pc { width: 82px; }
+.pcv { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pcv.hi { color: var(--ok); } .pcv.mid { color: var(--warn); } .pcv.lo { color: var(--bad); }
+.pcv.none, .pc0 { color: var(--idle); font-weight: 500; font-size: 12.5px; }
+.crawlmini { margin-top: 6px; width: 120px; }
+.crawlmini .cbar { height: 5px; min-width: 0; }
+@media (max-width: 1200px) { .rows .hide-md { display: none; } }
+@media (max-width: 980px) { .ov-hero { grid-template-columns: 1fr; } .ov-main { border-right: 0; border-bottom: 1px solid var(--line); } }
+@media (max-width: 640px) { .ov-big { font-size: 36px; } .ov-main, .ov-full { padding: 18px; } .meter { grid-template-columns: 70px minmax(0, 1fr) 96px; } .m-val small { display: none; } .nbar { width: 70px; } }
+.ov-rows th { white-space: nowrap; }
+.ov-rows td:last-child { width: 150px; }
+.ov-rows .pill { white-space: normal; line-height: 1.3; padding: 3px 9px; }
+.ov-rows { table-layout: auto; width: 100%; }
+.ov-rows th, .ov-rows td { padding-left: 10px; padding-right: 10px; }
+.ov-rows th:first-child, .ov-rows td:first-child { padding-left: 18px; }
+.ov-rows th:last-child, .ov-rows td:last-child { padding-right: 18px; width: 136px; }
+.ov-rows .pc { width: 64px; }
+.ov-rows .nprod { min-width: 120px; }
+.ov-rows .nbar { width: 96px; }
+.ov-rows .sub { max-width: 40ch; }
+.crawlmini { width: 100%; }
+.brand img { width: 28px; height: 28px; flex: none; }

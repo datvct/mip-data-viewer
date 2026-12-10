@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Crawl data viewer (`viewer/`)
 
-`viewer/` contains a preview website for the dumps, aimed at non-technical users who browse by industry group → site → product. It has three parts: a Python importer (`importer.py` + `normalize.py`) that builds one SQLite/FTS5 db per site in `viewer/data/sites/`; a Go server (`main.go`, UI embedded from `static/`); and `groups.json`, which maps the user's industry-group table to dumps. For workflows (re-import, normalization rules, rebuild) use the `crawl-viewer` skill in `.claude/skills/crawl-viewer/`. The user-facing docs, in Vietnamese, are in `viewer/README.md`.
+`viewer/` contains a preview website for the dumps, aimed at non-technical users who browse by industry group → site → product. The Python importer (`importer.py` and `normalize.py`) builds one SQLite/FTS5 database per site in `viewer/data/sites/`. The Go entry point in `main.go` embeds `static/` and starts `internal/server`. Backend packages under `internal/` own auth, source queries, imports, images and catalog jobs. `groups.json` maps industry groups to sites. The package map and run instructions are in `viewer/README.md`.
 
 ```bash
 python3 viewer/importer.py        # import new/changed dumps + harmonize brands across sites
-viewer/build.sh                   # rebuild the Go binary after changing main.go or static
+viewer/build.sh                   # rebuild the Go binary after changing Go code or static
 viewer/crawl-viewer               # serve on http://localhost:8765 (-host 0.0.0.0 for LAN)
 ```
 

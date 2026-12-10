@@ -1,0 +1,42 @@
+"""HTTP entry point for db-crawl's image processor."""
+
+import json
+import os
+from http.server import HTTPServer
+
+from server import Handler
+
+
+# The viewer shows these engines. The image handlers validate requests and
+# select defaults based on model availability.
+CAPABILITIES = {
+    "watermark": [
+        {"id": "opencv", "label": "OpenCV (cục bộ)"},
+        {"id": "hybrid", "label": "Tự động · OpenCV + LaMa"},
+        {"id": "lama", "label": "LaMa qua Simple LaMa"},
+        {"id": "iopaint", "label": "LaMa qua IOPaint"},
+    ],
+    "background": [
+        {"id": "opencv", "label": "OpenCV (cục bộ)"},
+        {
+            "id": "withoutbg",
+            "label": "withoutBG v4",
+            "hint": "withoutBG cần cài thêm dependency và model.",
+        },
+    ],
+}
+
+
+class ServiceHandler(Handler):
+    def do_GET(self):
+        if self.path == "/capabilities":
+            self.reply(200, json.dumps(CAPABILITIES, ensure_ascii=False).encode("utf-8"))
+        else:
+            super().do_GET()
+
+
+if __name__ == "__main__":
+    host = os.environ.get("IMAGE_PROCESSOR_HOST", "127.0.0.1")
+    port = int(os.environ.get("IMAGE_PROCESSOR_PORT", "8789"))
+    with HTTPServer((host, port), ServiceHandler) as server:
+        server.serve_forever()
