@@ -20,8 +20,8 @@ CAPABILITIES = {
         {"id": "opencv", "label": "OpenCV (cục bộ)"},
         {
             "id": "withoutbg",
-            "label": "withoutBG v4",
-            "hint": "withoutBG cần cài thêm dependency và model.",
+            "label": "withoutBG v4 · cục bộ",
+            "hint": "Tách nền bằng mô hình chạy trên máy. Lần đầu có thể cần chờ nạp trọng số.",
         },
     ],
 }

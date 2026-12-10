@@ -51,9 +51,12 @@ Với bucket private, đăng nhập viewer rồi mở **Ảnh đã xử lý → 
 sản phẩm. Viewer đọc file bằng quyền MinIO của backend. Với website mới, phục vụ ảnh
 qua backend hoặc cấp quyền đọc công khai giới hạn ở prefix ảnh định xuất bản.
 
-OpenCV có sẵn trong cấu hình mặc định. Để dùng engine withoutBG,
-chạy `IMAGE_PROCESSOR_WITHOUTBG=1 ./run-local.sh`; lần đầu có thể mất thời gian cài
-dependency và tải model. Engine OpenCV tách nền cục bộ dạng best-effort. LaMa watermark
+OpenCV có sẵn khi chạy `./run-local.sh`. Chạy
+`IMAGE_PROCESSOR_WITHOUTBG=1 ./run-local.sh` để dùng withoutBG v4 làm mặc định
+qua tiến trình riêng ở cổng `8791`; lần đầu có thể cần cài gói và tải model.
+Có thể chọn OpenCV trong giao diện hoặc đổi cổng bằng `WITHOUTBG_PROCESSOR_PORT`.
+Nếu đã có dịch vụ withoutBG cục bộ, đặt `WITHOUTBG_PROCESSOR_URL` để dùng lại.
+LaMa watermark
 cần cài theo `image-processor/README-standalone.md` hoặc chạy IOPaint riêng.
 
 ### Dịch vụ xử lý ảnh

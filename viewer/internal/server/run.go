@@ -58,7 +58,9 @@ func Run(assets fs.FS) {
 
 	sitesDir := filepath.Join(*baseDir, "data", "sites")
 	sources := source.New(sitesDir, *groupsFile)
-	processor := imageprocessor.New(os.Getenv("IMAGE_PROCESSOR_URL"))
+	processor := imageprocessor.NewWithBackground(
+		os.Getenv("IMAGE_PROCESSOR_URL"), os.Getenv("WITHOUTBG_PROCESSOR_URL"),
+	)
 	productImages := images.New(sources, processor, *baseDir, *dumpsDir, accounts.IsAdmin)
 	catalogs := catalog.New(sources, productImages, *baseDir, accounts.IsAdmin)
 	importer := ingest.New(sources, *baseDir, *dumpsDir, *pythonBin)

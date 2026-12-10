@@ -2,10 +2,21 @@ import unittest
 
 import numpy as np
 
-from background import recover_pale_foreground, trim_round_cast_shadow
+from background import change_background, recover_pale_foreground, trim_round_cast_shadow
 
 
 class PaleForegroundTest(unittest.TestCase):
+    def test_guided_background_excludes_objects_outside_selection(self):
+        image = np.full((100, 140, 3), 245, dtype=np.uint8)
+        image[35:70, 20:65] = 150
+        image[25:75, 90:120] = 85
+
+        result = change_background(image, "transparent", region=[.08, .24, .53, .82])
+
+        self.assertEqual(result.shape, (100, 140, 4))
+        self.assertEqual(result[50, 45, 3], 255)
+        self.assertEqual(result[50, 105, 3], 0)
+
     def test_recovers_connected_pale_surface_on_flat_background(self):
         image = np.full((90, 110, 3), 247, dtype=np.uint8)
         image[20:70, 25:60] = 190

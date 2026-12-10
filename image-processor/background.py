@@ -41,12 +41,18 @@ def withoutbg_alpha(color):
     return opacity
 
 
-def change_background(image, background, engine="opencv"):
+def change_background(image, background, engine="opencv", region=None):
     """Return a transparent or white-background copy at the original size."""
     if background not in ("transparent", "white"):
         raise ValueError("Chọn nền trắng hoặc nền trong suốt.")
     if engine not in ("opencv", "withoutbg"):
         raise ValueError("Công cụ tách nền không hợp lệ.")
+    if region is not None and (
+        not isinstance(region, list) or len(region) != 4
+        or not all(type(value) in (int, float) and 0 <= value <= 1 for value in region)
+        or not (region[0] < region[2] and region[1] < region[3])
+    ):
+        raise ValueError("Vùng tách nền không hợp lệ.")
     if image.ndim == 2:
         color = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
     else:
@@ -58,12 +64,17 @@ def change_background(image, background, engine="opencv"):
         opacity = image[:, :, 3]
         if opacity.dtype == np.uint16:
             opacity = (opacity // 257).astype(np.uint8)
-    elif engine == "withoutbg":
+        if region is not None:
+            left, top, right, bottom = region_pixels(region, color.shape[1], color.shape[0])
+            clipped = np.zeros_like(opacity)
+            clipped[top:bottom, left:right] = opacity[top:bottom, left:right]
+            opacity = clipped
+    elif engine == "withoutbg" and region is None:
         opacity = withoutbg_alpha(color)
         if not np.any(opacity > 127):
             raise ValueError("withoutBG chưa nhận diện được sản phẩm trong ảnh.")
     else:
-        opacity = segment_item(color)
+        opacity = segment_item(color, region)
 
     if background == "transparent":
         return np.dstack((color, opacity))
@@ -71,7 +82,11 @@ def change_background(image, background, engine="opencv"):
     return np.rint(color * alpha + 255 * (1 - alpha)).astype(np.uint8)
 
 
-def segment_item(color):
+def region_pixels(region, width, height):
+    return tuple(round(value * size) for value, size in zip(region, (width, height) * 2))
+
+
+def segment_item(color, region=None):
     height, width = color.shape[:2]
     if min(height, width) < 32:
         raise ValueError("Ảnh quá nhỏ để tách nền tự động.")
@@ -80,24 +95,33 @@ def segment_item(color):
     if min(w, h) < 8:
         raise ValueError("Ảnh quá hẹp để tách nền tự động.")
     working = cv2.resize(color, (w, h), interpolation=cv2.INTER_AREA)
-    mask = background_seeds(working)
-    if not np.any(mask == cv2.GC_PR_FGD):
+    mask = background_seeds(working) if region is None else np.zeros((h, w), np.uint8)
+    rect = None
+    if region is not None:
+        left, top, right, bottom = region_pixels(region, w, h)
+        if min(right - left, bottom - top) < 8 or (left, top, right, bottom) == (0, 0, w, h):
+            raise ValueError("Khoanh sát vật muốn giữ và chừa nền bên ngoài vùng chọn.")
+        rect = (left, top, right - left, bottom - top)
+    elif not np.any(mask == cv2.GC_PR_FGD):
         raise ValueError("Chưa thấy sản phẩm tách biệt với nền.")
     cv2.grabCut(
-        working, mask, None, np.zeros((1, 65)), np.zeros((1, 65)),
-        3, cv2.GC_INIT_WITH_MASK,
+        working, mask, rect, np.zeros((1, 65)), np.zeros((1, 65)),
+        3, cv2.GC_INIT_WITH_RECT if rect else cv2.GC_INIT_WITH_MASK,
     )
     foreground = ((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.uint8)
     count = np.count_nonzero(foreground)
-    if not .005 * foreground.size <= count <= .995 * foreground.size:
+    minimum = 8 if rect else .005 * foreground.size
+    if not minimum <= count <= .995 * foreground.size:
         raise ValueError("Chưa tách được sản phẩm khỏi nền. Hãy thử ảnh có viền nền rõ hơn.")
     # Preserve separate parts and fine cables. Ignore isolated one-pixel noise.
     _, labels, stats, _ = cv2.connectedComponentsWithStats(foreground)
     keep = stats[:, cv2.CC_STAT_AREA] >= 3
     keep[0] = False
     foreground = keep[labels]
-    foreground = recover_pale_foreground(working, foreground)
-    opacity = trim_round_cast_shadow(working, foreground).astype(np.uint8) * 255
+    if rect is None:
+        foreground = recover_pale_foreground(working, foreground)
+        foreground = trim_round_cast_shadow(working, foreground)
+    opacity = foreground.astype(np.uint8) * 255
     return cv2.resize(opacity, (width, height), interpolation=cv2.INTER_LINEAR)
 
 

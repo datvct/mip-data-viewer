@@ -1290,6 +1290,7 @@ class Handler(BaseHTTPRequestHandler):
                 image = change_background(
                     decode(payload["image"], cv2.IMREAD_UNCHANGED),
                     payload.get("background"), payload.get("engine", "opencv"),
+                    payload.get("region"),
                 )
                 success, encoded = cv2.imencode(".png", image)
                 if not success:

@@ -112,7 +112,7 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
     <div class="comparison">
       <figure>
         <figcaption>Ảnh gốc</figcaption>
-        <div class="preview"><span id="original-placeholder">Chọn ảnh hoặc dán link</span><div class="frame"><img id="original" alt="Ảnh gốc" hidden></div></div>
+        <div class="preview"><span id="original-placeholder">Chọn ảnh hoặc dán link</span><div class="frame"><img id="original" alt="Ảnh gốc" hidden><div id="keep-overlay" class="selection-overlay" hidden><div id="keep-box" class="selection-box" hidden></div></div></div></div>
         <label class="file">Chọn ảnh từ máy <input id="single-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
       </figure>
       <figure>
@@ -132,6 +132,11 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>
       <button id="brush-toggle" type="button" disabled>Tô vùng còn sót</button>
       <button id="background-brush-toggle" type="button" aria-pressed="false" hidden disabled>Cọ xóa nền</button>
+      <div id="keep-controls" class="keep-controls" hidden>
+        <button id="keep-start" type="button" disabled>Khoanh vật cần giữ</button>
+        <button id="keep-apply" type="button" hidden disabled>Tách vùng đã khoanh</button>
+        <button id="keep-cancel" type="button" hidden>Hủy khoanh</button>
+      </div>
       <label id="background-brush-size-control" hidden>Cỡ cọ <input id="background-brush-size" type="range" min="4" max="100" value="24"></label>
       <button id="brush-apply" type="button" hidden disabled>Xử lý vùng đã tô</button>
       <button id="review-toggle" type="button" hidden>Ẩn vùng nghi còn dấu</button>
