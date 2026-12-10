@@ -58,7 +58,10 @@ export function mountImages(host) {
       tab.setAttribute("aria-pressed", String(active));
       $(tab.dataset.panel).hidden = !active;
     }
-    if (button.dataset.panel === "batch") editor.stopBrush();
+    if (button.dataset.panel !== "single") {
+      editor.stopBrush();
+      editor.stopBrandEditor();
+    }
     $("brand-panel").hidden = button.dataset.panel === "products";
     editor.updateOperationControls();
     if (button.dataset.panel === "products") void products.loadProductSites();

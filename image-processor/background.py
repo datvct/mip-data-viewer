@@ -95,8 +95,96 @@ def segment_item(color):
     _, labels, stats, _ = cv2.connectedComponentsWithStats(foreground)
     keep = stats[:, cv2.CC_STAT_AREA] >= 3
     keep[0] = False
-    opacity = keep[labels].astype(np.uint8) * 255
+    foreground = keep[labels]
+    foreground = recover_pale_foreground(working, foreground)
+    opacity = trim_round_cast_shadow(working, foreground).astype(np.uint8) * 255
     return cv2.resize(opacity, (width, height), interpolation=cv2.INTER_LINEAR)
+
+
+def recover_pale_foreground(image, foreground):
+    """Keep faint product surfaces that connect to a confident foreground."""
+    border = np.concatenate((image[0], image[-1], image[:, 0], image[:, -1]))
+    reference = np.median(border, axis=0)
+    noise = np.percentile(np.max(np.abs(border - reference), axis=1), 95)
+    if reference.min() < 210 or np.ptp(reference) > 10 or noise > 2:
+        return foreground
+
+    difference = np.max(np.abs(image - reference), axis=2)
+    faint = (difference > noise + 1).astype(np.uint8)
+    faint = cv2.morphologyEx(faint, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(faint, connectivity=4)
+    overlap = np.bincount(labels[foreground], minlength=len(stats))
+    area = stats[:, cv2.CC_STAT_AREA]
+    keep = (overlap >= 12) & (overlap >= .25 * area)
+    border_labels = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+    keep[border_labels] = False
+    return foreground | keep[labels]
+
+
+def trim_round_cast_shadow(image, foreground):
+    """Separate a soft halo from the sharp rim of a pale, rounded object."""
+    mask = foreground.astype(np.uint8)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    result = foreground.copy()
+    angles = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+    directions = np.stack((np.cos(angles), np.sin(angles)), axis=1)
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < .06 * mask.size:
+            continue
+        x, y, width, height = cv2.boundingRect(contour)
+        if (min(x, y, mask.shape[1] - x - width, mask.shape[0] - y - height) < 3
+                or not .72 <= width / height <= 1.4
+                or area < .96 * cv2.contourArea(cv2.convexHull(contour))):
+            continue
+        component = np.zeros_like(mask)
+        cv2.drawContours(component, [contour], -1, 1, cv2.FILLED)
+        if np.median(gray[component != 0]) < 215:
+            continue
+        rim = shadow_rim(gray, component, contour, directions)
+        if rim is None:
+            continue
+        inside = np.zeros_like(mask)
+        cv2.fillPoly(inside, [rim], 1)
+        result[(component != 0) & (inside == 0)] = False
+    return result
+
+
+def shadow_rim(gray, component, contour, directions):
+    moments = cv2.moments(contour)
+    center = np.array([moments["m10"], moments["m01"]]) / moments["m00"]
+    radius = np.arange(1, np.linalg.norm(contour[:, 0] - center, axis=1).max() + 5)
+    points = center + directions[:, None, :] * radius[None, :, None]
+    x, y = np.rint(points).astype(np.int32).transpose(2, 0, 1)
+    x = x.clip(0, gray.shape[1] - 1)
+    y = y.clip(0, gray.shape[0] - 1)
+    outer = np.max(np.where(component[y, x], radius, 0), axis=1)
+    values = gray[y, x].astype(np.int16)
+    rays = np.arange(len(outer))
+    near, middle, far = (
+        values[rays, np.rint(outer * fraction).astype(np.int32) - 1]
+        for fraction in (.91, .95, .99)
+    )
+    soft = (middle - near >= 2) & (far - middle >= 1) & (far - near <= 22)
+    if soft.mean() < .75:
+        return None
+    step = max(2, round(np.median(outer) * .009))
+    slope = values[:, :-2 * step] - values[:, 2 * step:]
+    sample = radius[step:-step]
+    depth = outer[:, None] - sample
+    candidates = (depth >= .06 * outer[:, None]) & (depth <= .23 * outer[:, None])
+    # Prefer the outermost well-defined edge to interior seams and lettering.
+    matches = candidates & (slope >= 7) & (values[:, :-2 * step] >= 222)
+    rim = np.max(np.where(matches, sample, 0), axis=1)
+    valid = np.flatnonzero(rim > 0)
+    if len(valid) < .80 * len(rim):
+        return None
+    if np.max(np.diff(np.r_[valid, valid[0] + len(rim)])) > .12 * len(rim):
+        return None
+    rim = np.interp(np.arange(len(rim)), valid, rim[valid], period=len(rim))
+    rim = np.median(np.stack([np.roll(rim, offset) for offset in range(-2, 3)]), axis=0)
+    return np.rint(center + directions * (rim[:, None] + 1)).astype(np.int32)
 
 
 def background_seeds(image):

@@ -1,0 +1,50 @@
+import unittest
+
+import numpy as np
+
+from background import recover_pale_foreground, trim_round_cast_shadow
+
+
+class PaleForegroundTest(unittest.TestCase):
+    def test_recovers_connected_pale_surface_on_flat_background(self):
+        image = np.full((90, 110, 3), 247, dtype=np.uint8)
+        image[20:70, 25:60] = 190
+        image[20:70, 60:85] = 244
+        image[5:12, 90:100] = 244
+        foreground = np.zeros(image.shape[:2], dtype=bool)
+        foreground[20:70, 25:60] = True
+
+        recovered = recover_pale_foreground(image, foreground)
+
+        self.assertTrue(recovered[20:70, 60:85].all())
+        self.assertFalse(recovered[5:12, 90:100].any())
+        self.assertFalse(recovered[:, 0].any())
+
+    def test_no_expansion_when_border_has_visible_texture(self):
+        image = np.full((90, 110, 3), 247, dtype=np.uint8)
+        image[::2, :] = 228
+        foreground = np.zeros(image.shape[:2], dtype=bool)
+        foreground[20:70, 25:60] = True
+
+        self.assertTrue(np.array_equal(recover_pale_foreground(image, foreground), foreground))
+
+    def test_trims_soft_round_shadow_without_discarding_the_product(self):
+        y, x = np.indices((320, 320))
+        radius = np.hypot(x - 160, y - 160)
+        foreground = radius <= 110
+        shade = np.where(radius <= 92, 246, np.clip(212 + 1.9 * (radius - 92), 212, 247))
+        image = np.repeat(shade.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        trimmed = trim_round_cast_shadow(image, foreground)
+
+        self.assertTrue(trimmed[radius <= 89].all())
+        self.assertFalse(trimmed[radius >= 98].any())
+
+    def test_preserves_rounded_object_with_a_solid_outer_ring(self):
+        y, x = np.indices((320, 320))
+        radius = np.hypot(x - 160, y - 160)
+        foreground = radius <= 110
+        shade = np.where(radius <= 92, 246, np.where(foreground, 224, 255))
+        image = np.repeat(shade.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        self.assertTrue(np.array_equal(trim_round_cast_shadow(image, foreground), foreground))

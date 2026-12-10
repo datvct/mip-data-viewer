@@ -117,9 +117,10 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       </figure>
       <figure>
         <figcaption>Kết quả</figcaption>
-        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><div id="review-regions" aria-hidden="true" hidden></div><div id="crop-overlay" hidden><div id="crop-box" hidden></div></div></div></div>
+        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><canvas id="result-brand-canvas" aria-label="Kéo logo hoặc chữ trực tiếp trên ảnh kết quả" hidden></canvas><div id="review-regions" aria-hidden="true" hidden></div><div id="crop-overlay" hidden><div id="crop-box" hidden></div></div></div></div>
         <div class="actions">
           <a id="download" class="button" download hidden>Tải ảnh</a>
+          <button id="result-brand-toggle" type="button" aria-pressed="false" hidden>Di chuyển logo / chữ</button>
           <button id="crop-start" type="button" disabled>Cắt ảnh</button>
           <button id="crop-apply" type="button" hidden disabled>Áp dụng cắt</button>
           <button id="crop-cancel" type="button" hidden>Hủy cắt</button>
