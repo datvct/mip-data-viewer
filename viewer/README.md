@@ -83,7 +83,7 @@ trong dữ liệu nguồn để tra cứu.
 
 Import `workflows/n8n-full-site-catalog.json` vào n8n. Tạo credential **Header Auth**
 cho node **Nhận sản phẩm** với tên header `X-Catalog-Token` và một token riêng.
-Gắn credential **OpenAI API** cho **Soạn nội dung OpenAI**, publish workflow rồi điền
+Gắn credential **OpenAI API** cho **Tìm tài liệu chính hãng** và **Soạn nội dung OpenAI**, publish workflow rồi điền
 `CATALOG_N8N_WEBHOOK_URL` bằng **Production URL** và `CATALOG_N8N_TOKEN` bằng token
 đó trong `.env`. Khởi động lại viewer để nạp cấu hình.
 
@@ -104,12 +104,16 @@ Viewer gửi webhook n8n ở nền ngay sau khi nhận yêu cầu. Bạn có th�
 trong lúc nội dung và ảnh đang xử lý. Nút này dùng phiên quản trị của viewer
 và chỉ cần cấu hình webhook ở chiều viewer gọi n8n.
 Viewer gom tối đa 5 sản phẩm vào mỗi webhook và chờ kết quả lô trước khi gửi lô tiếp.
-n8n đưa sản phẩm vào **Lặp theo lô nội dung**, gọi **Soạn nội dung OpenAI** song song tối đa
+n8n đưa sản phẩm vào **Lặp theo lô nội dung**, tìm nguồn hãng rồi biên tập song song tối đa
 3 sản phẩm mỗi vòng rồi trả cả lô qua cổng **done**. Viewer ghép bản nháp
 theo mã tác vụ và ghi các kết quả nhận được trong cùng một giao dịch. Dịch vụ ảnh chạy nền
 song song. Với lô 5, luồng bình thường dùng 200 lượt gọi webhook cho 1.000 sản
-phẩm đang chờ và 400 lượt cho 2.000 sản phẩm. Mỗi sản phẩm vẫn có lượt xử lý
-AI riêng. Viewer mặc định nghỉ 500 ms giữa các lô.
+phẩm đang chờ và 400 lượt cho 2.000 sản phẩm. Mỗi sản phẩm có lượt tìm nguồn và
+lượt biên tập riêng. Nếu tra cứu lỗi hoặc thiếu tài liệu đủ căn cứ, lượt biên tập
+dùng JSON ban đầu. Viewer mặc định nghỉ 500 ms giữa các lô.
+
+Trong **Xem trước catalog**, mở sản phẩm đã có trong catalog rồi dùng nút
+**Tìm tài liệu hãng và biên tập** để cập nhật riêng nội dung của sản phẩm đó.
 
 Node **Soạn nội dung OpenAI** mặc định dùng `gpt-6-luna`, đặt `reasoning.effort`
 là `none` và giới hạn 6.000 token đầu ra. Mỗi lượt nhận mô tả, toàn bộ thông số
@@ -175,12 +179,28 @@ Trong PostgreSQL, dùng `crawl_catalog.products` để rà tất cả kết qu�
 mã hàng, thương hiệu và danh mục website. Trường `category` giữ nhãn nguồn.
 `website_category_path_json` là mảng các cấp danh mục, mỗi cấp có `name` và
 `slug`, theo thứ tự từ nhóm đến danh mục con.
-`document_urls_json` là danh sách URL tài liệu đính kèm lấy từ nguồn và lưu theo
-sản phẩm. Sản phẩm không có tài liệu trả mảng rỗng. Trang **Xem trước catalog**
-hiển thị các link này dưới mục **Tài liệu đính kèm**.
-`product_details_json` lấy nguyên văn Model, Xuất xứ, Hãng sản xuất và Bảo hành
-từ thông số nguồn khi có. Mỗi mục có `key`, `name` và `value`. Model và mã hàng
-được lưu riêng. Bảng thông số đầy đủ vẫn có trong `specifications_json`.
+`document_urls_json` là danh sách URL tài liệu theo sản phẩm. Link chính hãng
+đã đối chiếu được ưu tiên trước các link thu thập từ trang nguồn. Trang
+**Xem trước catalog** hiển thị danh sách dưới mục **Tài liệu đính kèm**.
+Workflow tự lấy hãng từ thông tin sản phẩm hoặc nhận diện từ tiêu đề khi thiếu.
+Link tìm kiếm chỉ được thêm khi công cụ đã mở tài liệu và đối chiếu đúng model.
+Nếu tìm kiếm không có kết quả phù hợp, catalog tiếp tục bằng dữ liệu nguồn.
+`product_details_json` lấy Model, Xuất xứ, Hãng sản xuất và Bảo hành
+từ bảng thông số và metadata nguồn. Thời hạn, điều kiện bảo hành và ghi chú
+được giữ thành mục riêng khi có. Mỗi mục có `key`, `name` và `value`.
+Model và mã hàng được lưu riêng. Bảng thông số đầy đủ nằm trong `specifications_json`.
+`manufacturer_sources_json` chứa các URL chính hãng dùng để biên tập.
+`manufacturer_references_json` lưu tiêu đề, URL, ghi chú, bảng thông số có
+ngữ cảnh model hoặc điều kiện đo và linh kiện theo từng tài liệu hãng. Bảng
+**Thông số từ tài liệu hãng** trong trang xem trước dùng trường này.
+`product_parts_json` chứa linh kiện và phụ kiện được nêu trong nguồn, gồm tên,
+chi tiết và loại. Mảng rỗng nghĩa là kết quả chưa có dữ liệu ở mục đó.
+`source_parts_json` giữ nguyên các trường linh kiện và phụ kiện có cấu trúc
+trong JSON nguồn, kể cả mã hoặc số lượng. Bảng thông số nguồn và bảng của hãng
+được giữ riêng để website hiển thị đúng xuất xứ và phạm vi của từng thông số.
+Khi lên phiên bản mới, viewer bổ sung trường linh kiện gốc cho các bản ghi cũ
+còn đối chiếu được với nguồn. Để lấy bảng chi tiết từ hãng cho bản đã xử lý,
+dùng **Tìm tài liệu hãng và biên tập**.
 `processed_image_urls_json` là danh sách ảnh đã xử lý theo thứ tự gallery.
 `image_url` là ảnh chính. Trang **Xem trước catalog** hiển thị kết quả từng ảnh và
 có thể chạy riêng sản phẩm đang xem. Ảnh đã lưu được dùng lại khi xử lý tiếp.
@@ -198,10 +218,17 @@ SELECT product_key, sku, brand, website_category_path_json::jsonb AS category_pa
        specifications_json::jsonb AS specifications,
        document_urls_json::jsonb AS document_urls,
        processed_image_urls_json::jsonb AS image_urls,
-       product_details_json::jsonb AS product_details
+       product_details_json::jsonb AS product_details,
+       manufacturer_sources_json::jsonb AS manufacturer_sources,
+       manufacturer_references_json::jsonb AS manufacturer_references,
+       product_parts_json::jsonb AS product_parts
 FROM crawl_catalog.website_products
 WHERE site = 'lidinco.com';
 ```
+
+Để tạo menu, lấy các đường dẫn danh mục phân biệt từ `website_products`.
+Lặp qua các cấp của mỗi đường dẫn theo thứ tự mảng và dùng dãy `slug` từ
+gốc đến cấp hiện tại làm khóa của mục menu.
 
 Trong viewer, vào **Tiến độ catalog** bằng tài khoản quản trị để xem phần trăm
 nội dung và ảnh theo từng website. Trang tự cập nhật, hiển thị số kết quả đạt,

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,12 +24,17 @@ var (
 	folderRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9.\-]{1,80}$`)
 )
 
-func freeBytes(dir string) uint64 {
+func freeBytes(dir string) (uint64, error) {
 	var st syscall.Statfs_t
-	if syscall.Statfs(dir, &st) != nil {
-		return 0
+	for dir = filepath.Clean(dir); ; dir = filepath.Dir(dir) {
+		err := syscall.Statfs(dir, &st)
+		if err == nil {
+			return uint64(st.Bavail) * uint64(st.Bsize), nil
+		}
+		if !errors.Is(err, syscall.ENOENT) || filepath.Dir(dir) == dir {
+			return 0, err
+		}
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize)
 }
 
 func (service *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +66,11 @@ func (service *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		service.jobMu.Lock()
 		js, _ := json.Marshal(service.jobs)
 		service.jobMu.Unlock()
-		httpx.WriteJSON(w, 200, map[string]any{"sources": src, "groups": gnames, "jobs": json.RawMessage(js), "free": freeBytes(service.dumpsDir)})
+		var free any
+		if bytes, err := freeBytes(service.dumpsDir); err == nil {
+			free = bytes
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"sources": src, "groups": gnames, "jobs": json.RawMessage(js), "free": free})
 
 	case "job":
 		id, _ := strconv.Atoi(q.Get("id"))
@@ -136,9 +146,16 @@ func (service *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(409, "Đang xử lý "+busy.Folder+", hãy đợi xong rồi tải file khác")
 			return
 		}
-		if r.ContentLength > 0 && freeBytes(service.dumpsDir) < uint64(r.ContentLength)*12+2<<30 {
-			fail(507, fmt.Sprintf("Ổ đĩa còn %.1f GB, không đủ chỗ để giải nén và xử lý file %.0f MB", float64(freeBytes(service.dumpsDir))/(1<<30), float64(r.ContentLength)/(1<<20)))
-			return
+		if r.ContentLength > 0 {
+			free, err := freeBytes(service.dumpsDir)
+			if err != nil {
+				fail(http.StatusInternalServerError, "Không đo được dung lượng ổ lưu file dump. Kiểm tra thư mục DUM_MIP.")
+				return
+			}
+			if free < uint64(r.ContentLength)*12+(2<<30) {
+				fail(507, fmt.Sprintf("Ổ đĩa còn %.1f GB, không đủ chỗ để giải nén và xử lý file %.0f MB", float64(free)/(1<<30), float64(r.ContentLength)/(1<<20)))
+				return
+			}
 		}
 		br := bufio.NewReaderSize(r.Body, 1<<20)
 		head, _ := br.Peek(2)

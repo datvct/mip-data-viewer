@@ -65,7 +65,7 @@ async function renderImport() {
     const w = $('#impWarn');
     w.hidden = !ex;
     if (ex) w.innerHTML = `Đã có dữ liệu <b>${esc(key)}</b>${ex.group ? ` trong nhóm “${esc(ex.group)}”` : ''}. File mới sẽ <b>thay thế</b> bản cũ (${mb(ex.size)}).`;
-    if (f.size * 12 + 2 * (1 << 30) > st.free) {
+    if (Number.isFinite(st.free) && f.size * 12 + 2 * (1 << 30) > st.free) {
       w.hidden = false;
       w.innerHTML += ` Ổ đĩa chỉ còn ${mb(st.free)}, có thể không đủ chỗ để xử lý file này.`;
     }
@@ -89,7 +89,7 @@ function drawSources(st) {
       <td>${x.fresh ? '<span class="pill ok">Đã nạp</span>' : x.imported ? '<span class="pill warn">Có file mới chưa nạp</span>' : '<span class="pill">Chưa nạp</span>'}</td>
       <td class="r"><button class="btn" data-run="${esc(x.folder)}" data-force="${x.fresh ? 1 : ''}">${x.fresh ? 'Nạp lại' : 'Nạp ngay'}</button></td></tr>`).join('')}
     </tbody></table></div>
-    <p class="muted small">Ổ đĩa còn trống ${mb(st.free)}. “Nạp lại” xử lý lại từ đầu file đang có, dùng khi quy tắc lọc thay đổi.</p>`;
+    <p class="muted small">${Number.isFinite(st.free) ? `Ổ đĩa còn trống ${mb(st.free)}.` : 'Chưa đo được dung lượng ổ lưu file dump.'} “Nạp lại” xử lý lại từ đầu file đang có, dùng khi quy tắc lọc thay đổi.</p>`;
   $$('[data-run]').forEach((b) => b.addEventListener('click', async () => {
     try {
       const j = await send('POST', `/api/import/run?folder=${encodeURIComponent(b.dataset.run)}${b.dataset.force ? '&force=1' : ''}`);

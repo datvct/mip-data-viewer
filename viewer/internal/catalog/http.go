@@ -49,6 +49,8 @@ func (service *Service) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		service.retryImages(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/catalog/process-product-images":
 		service.startProductImages(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/catalog/process-product-content":
+		service.startProductContent(w, r)
 	default:
 		http.NotFound(w, r)
 	}

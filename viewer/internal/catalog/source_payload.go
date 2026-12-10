@@ -73,22 +73,25 @@ func (service *Service) backfillSourcePayloads(ctx context.Context, db *catalogD
 			if err != nil {
 				return saved, skipped, err
 			}
-			var documents any
+			var documents, sourceParts any
 			var body catalogSourceBody
 			if raw, ok := record["data"].(json.RawMessage); ok && json.Unmarshal(raw, &body) == nil {
 				documents = documentURLsJSON(item.SourceURL, body.Metadata.DocumentURLs)
+				sourceParts = sourcePartsJSON(body.sourceParts())
 			}
-			var details any
+			var specs []catalogSpec
 			if raw, ok := record["clean"].(json.RawMessage); ok {
-				if specs := sourceSpecsFromClean(raw); specs != nil {
-					details = sourceProductDetailsJSON(specs)
-				}
+				specs = sourceSpecsFromClean(raw)
 			}
-			result, err := db.ExecContext(ctx, `UPDATE products SET source_payload_json=$1,
+			brand, _ := record["brand"].(string)
+			details := sourceProductDetailsJSON(body.productDetails(specs, brand))
+			result, err := db.ExecContext(ctx, `UPDATE products SET source_payload_json=COALESCE(source_payload_json,$1),
 				document_urls_json=COALESCE(document_urls_json,$2),
-				product_details_json=COALESCE(product_details_json,$3)
-				WHERE id=$4 AND site=$5 AND source_id=$6 AND source_revision=$7 AND current=1 AND source_payload_json IS NULL`,
-				payload, documents, details, item.ID, db.site, item.SourceID, item.Revision)
+				product_details_json=COALESCE(product_details_json,$3),
+				source_parts_json=COALESCE(source_parts_json,$4)
+				WHERE id=$5 AND site=$6 AND source_id=$7 AND source_revision=$8 AND current=1
+				AND (source_payload_json IS NULL OR source_parts_json IS NULL)`,
+				payload, documents, details, sourceParts, item.ID, db.site, item.SourceID, item.Revision)
 			if err != nil {
 				return saved, skipped, err
 			}
@@ -104,7 +107,8 @@ func (service *Service) backfillSourcePayloads(ctx context.Context, db *catalogD
 
 func sourcePayloadWork(ctx context.Context, db *catalogDatabase, after int64) ([]catalogWorkItem, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id,source_id,content_id,source_url,source_revision
-		FROM products WHERE site=$1 AND id>$2 AND current=1 AND source_payload_json IS NULL
+		FROM products WHERE site=$1 AND id>$2 AND current=1
+		AND (source_payload_json IS NULL OR source_parts_json IS NULL)
 		AND (COALESCE(source_snapshot_json,'')<>'' OR COALESCE(title,'')<>''
 			OR image_status IN ('ready','review','no_match'))
 		ORDER BY id LIMIT 48`, db.site, after)
