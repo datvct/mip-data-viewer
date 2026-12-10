@@ -78,11 +78,10 @@ async function processImage(image, { engine, mask, template } = {}) {
   return { image: await response.blob(), regions, message: used ? `${message} Công cụ đã dùng ${used.replaceAll(",", " + ")}.` : message };
 }
 
-async function processBackground(image, background, engine) {
+async function processBackground(image, background, engine, region) {
   const response = await post("/api/image/background", {
     image: await base64(image, 10 * 1024 * 1024),
-    background,
-    engine,
+    background, engine, region,
   });
   if (response.headers.get("content-type") !== "image/png") {
     throw new Error("Dịch vụ tách nền trả về định dạng không hợp lệ.");

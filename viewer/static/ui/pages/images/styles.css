@@ -195,11 +195,12 @@
 .mip-image-tools #product-image-dialog .product-image-frame { max-height: 62vh; }
 .mip-image-tools #brush, .mip-image-tools #review-regions { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mip-image-tools #brush { cursor: crosshair; outline: 2px solid var(--accent); opacity: .55; touch-action: none; }
-.mip-image-tools #crop-overlay { position: absolute; inset: 0; z-index: 3; overflow: hidden; cursor: crosshair; touch-action: none; }
+.mip-image-tools #crop-overlay, .mip-image-tools .selection-overlay { position: absolute; inset: 0; z-index: 3; overflow: hidden; cursor: crosshair; touch-action: none; }
 .mip-image-tools #result-brand-canvas { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .mip-image-tools #result-brand-canvas.is-dragging { cursor: grabbing; }
 .mip-image-tools .frame.is-brand-editing > #result { visibility: hidden; }
-.mip-image-tools #crop-box { position: absolute; border: 2px solid #fff; outline: 1px solid var(--accent); box-shadow: 0 0 0 180vmax rgb(12 24 26 / .53); pointer-events: none; }
+.mip-image-tools #crop-box, .mip-image-tools .selection-box { position: absolute; border: 2px solid #fff; outline: 1px solid var(--accent); box-shadow: 0 0 0 180vmax rgb(12 24 26 / .53); pointer-events: none; }
+.mip-image-tools .keep-controls { display: contents; }
 .mip-image-tools #background-brush-size-control { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px; color: var(--steel); font-size: 13px; font-weight: 600; }
 .mip-image-tools #background-brush-size { width: min(115px, 30vw); accent-color: var(--accent); }
 .mip-image-tools #review-regions { pointer-events: none; }

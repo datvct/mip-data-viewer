@@ -14,6 +14,7 @@ DATA_DIR=${VIEWER_DATA_DIR:-$VIEWER_DIR}
 PYTHON=${PYTHON:-python3}
 PY_ENV="$IMAGE_DIR/.venv"
 IMAGE_PORT=${IMAGE_PROCESSOR_PORT:-8789}
+WITHOUTBG_PORT=${WITHOUTBG_PROCESSOR_PORT:-8791}
 WEB_HOST=${WEB_HOST:-127.0.0.1}
 WEB_PORT=${WEB_PORT:-8765}
 
@@ -61,7 +62,12 @@ if curl -sS --max-time 1 "$IMAGE_PROCESSOR_URL/health" >/dev/null 2>&1; then
 fi
 (cd "$IMAGE_DIR" && exec "$PY_ENV/bin/python" service.py) &
 PROCESSOR_PID=$!
+WITHOUTBG_PID=
 cleanup() {
+  if [ -n "$WITHOUTBG_PID" ]; then
+    kill "$WITHOUTBG_PID" 2>/dev/null || true
+    wait "$WITHOUTBG_PID" 2>/dev/null || true
+  fi
   kill "$PROCESSOR_PID" 2>/dev/null || true
   wait "$PROCESSOR_PID" 2>/dev/null || true
 }
@@ -83,6 +89,28 @@ if [ "$READY" -ne 1 ]; then
   exit 1
 fi
 echo "Dịch vụ xử lý ảnh của db-crawl sẵn sàng trên cổng $IMAGE_PORT."
+
+if [ "${IMAGE_PROCESSOR_WITHOUTBG:-0}" = 1 ] && [ -z "${WITHOUTBG_PROCESSOR_URL:-}" ]; then
+  export WITHOUTBG_PROCESSOR_URL="http://127.0.0.1:$WITHOUTBG_PORT"
+  if [ "$WITHOUTBG_PORT" = "$IMAGE_PORT" ] ||
+      curl -sS --max-time 1 "$WITHOUTBG_PROCESSOR_URL/health" >/dev/null 2>&1; then
+    echo "Cổng withoutBG $WITHOUTBG_PORT đang được dùng. Đổi WITHOUTBG_PROCESSOR_PORT hoặc cấu hình WITHOUTBG_PROCESSOR_URL." >&2
+    exit 1
+  fi
+  (cd "$IMAGE_DIR" && IMAGE_PROCESSOR_PORT="$WITHOUTBG_PORT" exec "$PY_ENV/bin/python" service.py) &
+  WITHOUTBG_PID=$!
+  READY=0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if ! kill -0 "$WITHOUTBG_PID" 2>/dev/null; then break; fi
+    if curl -fsS --max-time 1 "$WITHOUTBG_PROCESSOR_URL/health" >/dev/null 2>&1; then READY=1; break; fi
+    sleep 1
+  done
+  if [ "$READY" -ne 1 ]; then
+    echo "Dịch vụ withoutBG không sẵn sàng trên cổng $WITHOUTBG_PORT." >&2
+    exit 1
+  fi
+  echo "withoutBG v4 cục bộ sẵn sàng trên cổng $WITHOUTBG_PORT."
+fi
 
 echo "Website: http://localhost:$WEB_PORT"
 echo "Nhấn Ctrl+C để dừng."

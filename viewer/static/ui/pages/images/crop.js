@@ -34,10 +34,10 @@ export function combineCrop(previous, next) {
   };
 }
 
-export function mountCropSelection($) {
-  const overlay = $("crop-overlay");
-  const box = $("crop-box");
-  const apply = $("crop-apply");
+export function mountCropSelection($, prefix = "crop") {
+  const overlay = $(prefix + "-overlay");
+  const box = $(prefix + "-box");
+  const apply = $(prefix + "-apply");
   let start;
   let pointer;
   let selection;
@@ -101,8 +101,8 @@ export function mountCropSelection($) {
     get selection() { return valid ? selection : undefined; },
     setActive(active) {
       clear();
-      overlay.hidden = apply.hidden = $("crop-cancel").hidden = !active;
-      $("crop-start").hidden = active;
+      overlay.hidden = apply.hidden = $(prefix + "-cancel").hidden = !active;
+      $(prefix + "-start").hidden = active;
     },
   };
 }

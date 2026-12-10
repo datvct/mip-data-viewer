@@ -24,6 +24,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const review = $("review-regions");
   const reviewToggle = $("review-toggle");
   const crop = mountCropSelection($);
+  const keep = mountCropSelection($, "keep");
   const brandToggle = $("result-brand-toggle");
   const brandCanvas = $("result-brand-canvas");
 
@@ -56,6 +57,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     combinedBackgroundControl.hidden = !singleActive || operation.value !== "combined";
     brushToggle.hidden = !watermarkOperation;
     backgroundBrush.hidden = backgroundControl.hidden;
+    $("keep-controls").hidden = backgroundControl.hidden;
     reviewToggle.hidden = !watermarkOperation || !reviewRegions.length;
   }
 
@@ -151,6 +153,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     setBusy(true);
     try {
       stopBrandEditor();
+      keep.setActive(false);
       if (!mask) {
         stopBrush();
         resetCrop();
@@ -200,7 +203,9 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         result = original;
         singleStatus.textContent = "";
       } else if (operation.value !== "watermark") {
-        singleStatus.textContent = "Đang tách nền…";
+        singleStatus.textContent = backgroundEngine.value === "opencv"
+          ? "OpenCV đang tách nền…"
+          : "Đang tách nền… Nếu dùng withoutBG, lần đầu có thể lâu hơn để nạp mô hình.";
         const background = operation.value === "combined" ? combinedBackground.value : operation.value;
         result = await processBackground(working, background, backgroundEngine.value);
         backgroundResult = { image: result, background, brand };
@@ -229,6 +234,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
 
   operation.addEventListener("change", () => {
     stopBrandEditor();
+    keep.setActive(false);
     result = watermarkResult = undefined;
     backgroundResult = undefined;
     resetCrop();
@@ -285,6 +291,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
 
   brushToggle.addEventListener("click", async () => {
     stopBrandEditor();
+    keep.setActive(false);
     const wasActive = brushMode === "watermark";
     stopBrush();
     if (wasActive) return;
@@ -299,6 +306,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   });
   backgroundBrush.addEventListener("click", async () => {
     stopBrandEditor();
+    keep.setActive(false);
     const wasActive = brushMode === "background";
     stopBrush();
     if (wasActive || !backgroundResult) return;
@@ -385,6 +393,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   $("crop-start").addEventListener("click", () => {
     if (!fullResult || isBusy()) return;
     stopBrandEditor();
+    keep.setActive(false);
     stopBrush();
     crop.setActive(true);
     singleStatus.textContent = "Kéo trên ảnh kết quả để chọn vùng muốn giữ.";
@@ -446,6 +455,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
       return;
     }
     stopBrush();
+    keep.setActive(false);
     crop.setActive(false);
     const version = ++brandGeneration;
     const draft = structuredClone(resultBrand);
@@ -468,12 +478,55 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   });
 
+  $("keep-start").addEventListener("click", async () => {
+    if (!original || isBusy()) return;
+    const source = original;
+    stopBrush();
+    stopBrandEditor();
+    crop.setActive(false);
+    try { await originalImage.decode(); } catch { return; }
+    if (original !== source || isBusy() || backgroundControl.hidden) return;
+    keep.setActive(true);
+    singleStatus.textContent = "Khoanh sát vật cần giữ trên ảnh gốc, chừa tường và bóng bên ngoài.";
+  });
+  $("keep-cancel").addEventListener("click", () => {
+    keep.setActive(false);
+    singleStatus.textContent = "Đã hủy khoanh vùng.";
+  });
+  $("keep-apply").addEventListener("click", async () => {
+    const region = keep.selection;
+    if (!original || !region || isBusy()) return;
+    const background = operation.value === "combined" ? combinedBackground.value : operation.value;
+    const brand = resultBrand ?? getBrand();
+    const source = operation.value === "combined" ? (watermarkResult ?? original) : original;
+    keep.setActive(false);
+    setBusy(true);
+    try {
+      singleStatus.textContent = "Đang tách nền quanh vật đã khoanh…";
+      const image = await processBackground(source, background, "opencv",
+        [region.left, region.top, region.right, region.bottom]);
+      const output = await applyBrand(image, brand);
+      await publishResult(output);
+      backgroundResult = { image, background, brand };
+      baseResult = image;
+      resultBrand = brand;
+      $("result-frame").classList.toggle("is-transparent", background === "transparent");
+      singleStatus.textContent = "Đã tách nền theo vùng khoanh. Dùng cọ để xóa thêm nếu cần.";
+    } catch (error) {
+      singleStatus.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  });
+
   function updateButtons() {
     $("reprocess").disabled = !original;
     brushToggle.disabled = !original;
     backgroundBrush.disabled = !backgroundResult || !result;
     $("crop-start").disabled = !fullResult;
     $("crop-apply").disabled = !crop.selection;
+    $("keep-start").disabled = !original;
+    $("keep-apply").disabled = !keep.selection;
     brandToggle.hidden = !resultBrand || !baseResult;
     brushApply.disabled = brush.hidden || brushApply.dataset.painted !== "true";
   }

@@ -29,14 +29,23 @@ type WatermarkInput struct {
 }
 
 type BackgroundInput struct {
-	Image      string `json:"image"`
-	Background string `json:"background"`
-	Engine     string `json:"engine,omitempty"`
+	Image      string    `json:"image"`
+	Background string    `json:"background"`
+	Engine     string    `json:"engine,omitempty"`
+	Region     []float64 `json:"region,omitempty"`
 }
 
 type Client struct {
-	endpoint string
-	http     *http.Client
+	endpoint           string
+	backgroundEndpoint string
+	http               *http.Client
+}
+
+// NewWithBackground optionally routes model inference to a separate processor.
+func NewWithBackground(endpoint, backgroundEndpoint string) *Client {
+	client := New(endpoint)
+	client.backgroundEndpoint = strings.TrimSpace(backgroundEndpoint)
+	return client
 }
 
 func New(endpoint string) *Client {
@@ -54,6 +63,13 @@ func (c *Client) RemoveWatermark(ctx context.Context, input WatermarkInput) (*ht
 }
 
 func (c *Client) ChangeBackground(ctx context.Context, input BackgroundInput) (*http.Response, error) {
+	if c.backgroundEndpoint != "" && len(input.Region) == 0 &&
+		(input.Engine == "" || input.Engine == "withoutbg") {
+		input.Engine = "withoutbg"
+		processor := *c
+		processor.endpoint = c.backgroundEndpoint
+		return processor.request(ctx, http.MethodPost, "/background", input)
+	}
 	return c.request(ctx, http.MethodPost, "/background", input)
 }
 
