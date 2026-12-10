@@ -51,6 +51,24 @@ tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum v�
 
 ## Lệnh hay dùng
 
+Tab **Nguồn hãng → Tìm trên web** dùng SearXNG của MIP với định dạng JSON.
+App thử Google trước rồi thử Bing/DuckDuckGo nếu cần. Đặt `SEARXNG_URL` trong
+`.env` thành địa chỉ SearXNG mà
+container viewer truy cập được. Khi chạy local, mặc định là
+`http://127.0.0.1:8888`. Các nút mở Google trong trình duyệt vẫn dùng được
+khi SearXNG chưa chạy hoặc đang gặp CAPTCHA. Có thể dán trực tiếp link trang
+sản phẩm vào tab **Nguồn hãng** để đọc tài liệu trên trang đó.
+
+Viewer đọc HTML trước rồi dùng Playwright + Chromium để mở các mục tài
+liệu nếu HTML chưa có link khớp mã thiết bị. Dockerfile cài Chromium khi
+build image viewer. Để cài Chromium cho môi trường chạy local:
+
+```bash
+cd viewer/manufacturer-browser
+npm ci
+npx playwright install --only-shell chromium
+```
+
 ```bash
 docker compose logs -f viewer                                   # xem log
 docker compose restart viewer                                   # khởi động lại

@@ -1,0 +1,41 @@
+[
+  {
+    "brand": "Seikoh Giken",
+    "model": "3DScope V2",
+    "sources": [
+      {
+        "title": "3DScope V2 · Trang sản phẩm Seikoh Giken",
+        "url": "https://www.seikoh-giken.co.jp/en/products/mix2.html"
+      },
+      {
+        "title": "3DScope V2 · Catalog Seikoh Giken (PDF, trang 35)",
+        "url": "https://www.seikoh-giken.co.jp/products/pdf/fop_catalogue2020.pdf#page=35"
+      },
+      {
+        "kind": "distributor",
+        "title": "3D Scope-V2 · Trang Connected Fibers",
+        "url": "https://www.connectedfibers.com/data-pixel-3dscopev2-interferometer-endface-geometry"
+      },
+      {
+        "kind": "document",
+        "title": "3D Scope-V2 · Datasheet Data-Pixel (PDF)",
+        "url": "https://ac1f6d66-7298-4e1f-a011-426caefa2f1f.filesusr.com/ugd/11a914_90308f9bd2044194a00bd54fb0749ad6.pdf",
+        "page_url": "https://www.connectedfibers.com/data-pixel-3dscopev2-interferometer-endface-geometry"
+      }
+    ]
+  },
+  {
+    "brand": "Matrix",
+    "model": "MTP-200 Series",
+    "sources": [
+      {
+        "title": "MTP-200 Series · Trang sản phẩm Matrix",
+        "url": "https://www.szmatrix.com/product/mtp-200-series-two-way-programmable-dc-power-supply/"
+      },
+      {
+        "title": "MTP-200 Series · Hướng dẫn sử dụng Matrix (PDF)",
+        "url": "https://www.szmatrix.com/wp-content/uploads/2025/09/MTP-200%EF%BC%8CMFP2004-SERIES-User-manual251222.pdf"
+      }
+    ]
+  }
+]

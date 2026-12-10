@@ -10,12 +10,18 @@ COPY viewer/ ./
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -trimpath -ldflags "-s -w" -o /out/crawl-viewer .
 
 # --- bước 2: ảnh chạy: file chạy + python3 cho mục "Nạp dữ liệu" ---
-FROM debian:bookworm-slim
+FROM node:22-bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
 ENV TZ=Asia/Ho_Chi_Minh
 WORKDIR /app/viewer
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+COPY viewer/manufacturer-browser/package.json viewer/manufacturer-browser/package-lock.json ./manufacturer-browser/
+RUN cd manufacturer-browser && npm ci --omit=dev \
+ && npx playwright install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/*
+COPY viewer/manufacturer-browser/render.mjs ./manufacturer-browser/
 COPY viewer/importer.py viewer/normalize.py viewer/quality.py viewer/site_defaults.json viewer/groups.json ./
 COPY --from=build /out/crawl-viewer ./crawl-viewer
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

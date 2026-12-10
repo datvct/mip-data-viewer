@@ -38,6 +38,11 @@
 .d-price { font-size: 22px; font-weight: 600; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
 .d-price small { font-size: 13px; font-weight: 400; color: var(--steel); margin-left: 8px; }
 .d-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.source-lookup { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.source-lookup h3 { margin: 0; font-size: 14px; }
+.source-lookup p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.source-lookup .d-actions { margin-top: 9px; }
+.source-lookup [data-manufacturer-results]:not(:empty) { margin-top: 12px; font-size: 14px; }
 .docs { margin: 10px 0 0; padding-left: 18px; font-size: 14px; }
 .docs li { overflow-wrap: anywhere; }
 
@@ -100,4 +105,45 @@
   .rows td, .rows th { padding: 10px 12px; }
   .drawer-body { padding: 16px 16px 48px; }
   h1 { font-size: 23px; }
+}
+
+.source-lookup form[data-manufacturer-page] {
+  margin-top: 10px;
+}
+
+.source-lookup [name="page_url"] {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.source-page {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.source-page summary { cursor: pointer; overflow-wrap: anywhere; }
+.source-page-text {
+  margin-top: 8px;
+  max-height: 420px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.source-reader {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card, var(--paper));
+}
+.source-reader h4 { margin: 0 0 6px; }
+.source-results li { margin-bottom: 6px; }
+.source-lookup .source-read-button {
+  min-height: 28px;
+  margin: 2px 0 2px 6px;
+  padding: 4px 8px;
+  font-size: 12px;
 }

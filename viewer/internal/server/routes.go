@@ -25,6 +25,11 @@ func registerBrowseRoutes(mux *http.ServeMux, sources *source.Store, productImag
 			return nil, err
 		}
 		productImages.AttachProductResult(item)
+		if item["kind"] == "product" {
+			if links := reviewedLinksFor(manufacturerIdentityFor(item)); len(links) > 0 {
+				item["reviewed_manufacturer_sources"] = links
+			}
+		}
 		return item, nil
 	}))
 	mux.HandleFunc("/api/site", handle(sources.Site))
