@@ -26,6 +26,19 @@ services:
     expose:
       - "8789"
 
+  withoutbg:
+    build:
+      context: ./image-processor
+      target: withoutbg
+    image: crawl-withoutbg
+    restart: unless-stopped
+    environment:
+      HF_HOME: /model-cache
+    volumes:
+      - withoutbg_model_cache:/model-cache
+    expose:
+      - "8789"
+
   viewer:
     build:
       context: .
@@ -35,6 +48,8 @@ services:
     restart: unless-stopped
     depends_on:
       image-processor:
+        condition: service_healthy
+      withoutbg:
         condition: service_healthy
     environment:
       # chỉ dùng ở lần chạy đầu (chưa có mật khẩu); lấy từ .env hoặc deploy.sh
@@ -49,6 +64,7 @@ services:
       S3_REGION: ${S3_REGION:-}
       AWS_S3_FORCE_PATH_STYLE: ${AWS_S3_FORCE_PATH_STYLE:-true}
       IMAGE_PROCESSOR_URL: http://image-processor:8789
+      WITHOUTBG_PROCESSOR_URL: http://withoutbg:8789
       CATALOG_N8N_WEBHOOK_URL: ${CATALOG_N8N_WEBHOOK_URL:-}
       CATALOG_N8N_TOKEN: ${CATALOG_N8N_TOKEN:-}
       CATALOG_N8N_BATCH_SIZE: ${CATALOG_N8N_BATCH_SIZE:-5}
@@ -85,3 +101,4 @@ volumes:
   catalog_postgres_data:
   caddy_data:
   caddy_config:
+  withoutbg_model_cache:

@@ -37,9 +37,15 @@ Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 ./deploy.sh      # git pull + build lại; dữ liệu và mật khẩu giữ nguyên
 ```
 
+Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặc định cho chế
+độ tách nền. Lần xử lý đầu cần kết nối Hugging Face để tải trọng số. Volume
+`withoutbg_model_cache` lưu model để dùng lại khi cập nhật hoặc khởi động lại.
+Nếu tách nền gặp lỗi, xem log bằng `docker compose logs --tail=100 withoutbg`.
+
 Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
 Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấy trực
 tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum vẫn theo `go.sum`.
+
 
 ## Lệnh hay dùng
 
