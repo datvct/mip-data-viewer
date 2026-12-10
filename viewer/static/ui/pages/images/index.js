@@ -3,6 +3,7 @@ import { mountImageEditor } from './editor.js';
 import { mountLocalBatch } from './local-batch.js';
 import { mountProductBatch } from './product-batch.js';
 import { imageToolsTemplate } from './template.js';
+import { mountBrandLibrary } from './brand.js';
 
 export function mountImages(host) {
   host.innerHTML = imageToolsTemplate;
@@ -13,12 +14,14 @@ export function mountImages(host) {
   const backgroundEngine = $("background-engine");
   let busy = false;
   let disposed = false;
+  const brands = mountBrandLibrary($, () => busy);
 
   const controls = {
     getEngine: () => engine.value,
     isBusy: () => busy,
     isDisposed: () => disposed,
     setBusy,
+    getBrand: brands.snapshot,
   };
   const editor = mountImageEditor($, controls);
   const batch = mountLocalBatch($, controls);
@@ -56,6 +59,7 @@ export function mountImages(host) {
       $(tab.dataset.panel).hidden = !active;
     }
     if (button.dataset.panel === "batch") editor.stopBrush();
+    $("brand-panel").hidden = button.dataset.panel === "products";
     editor.updateOperationControls();
     if (button.dataset.panel === "products") void products.loadProductSites();
   }));
@@ -66,6 +70,7 @@ export function mountImages(host) {
 
   return () => {
     disposed = true;
+    brands.dispose();
     products.dispose();
     batch.dispose();
     editor.dispose();

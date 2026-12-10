@@ -1,9 +1,14 @@
 import { base64, processImage } from './api.js';
+import { applyBrand } from './brand.js';
 
-export function mountLocalBatch($, { getEngine, isBusy, setBusy }) {
+export function mountLocalBatch($, { getEngine, getBrand, isBusy, setBusy }) {
   const stopButton = $("stop");
   const batchResults = $("batch-results");
   const batchUrls = [];
+  const operation = $("batch-operation");
+  operation.addEventListener("change", () => {
+    $("template").closest("label").hidden = operation.value === "brand";
+  });
 
   let stop = false;
 
@@ -15,13 +20,21 @@ export function mountLocalBatch($, { getEngine, isBusy, setBusy }) {
   $("batch-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (isBusy()) return;
+    const brand = getBrand();
+    const brandOnly = operation.value === "brand";
+    const status = $("batch-status");
+    if (brandOnly && !brand) {
+      $("brand-panel").open = true;
+      $("brand-logo").focus();
+      status.textContent = "Chọn logo hoặc nhập chữ để gắn vào lô ảnh.";
+      return;
+    }
     setBusy(true);
     stop = false;
     for (const url of batchUrls.splice(0)) URL.revokeObjectURL(url);
     batchResults.replaceChildren();
-    const status = $("batch-status");
     const files = Array.from($("batch-files").files);
-    const templateFile = $("template").files[0];
+    const templateFile = !brandOnly && $("template").files[0];
     let processed = 0;
     try {
       const template = templateFile && await base64(templateFile, 512 * 1024);
@@ -30,12 +43,14 @@ export function mountLocalBatch($, { getEngine, isBusy, setBusy }) {
         status.textContent = `Đang xử lý ${++processed}/${files.length} · ${file.name}`;
         const item = document.createElement("li");
         try {
-          const output = await processImage(file, { engine: getEngine(), template });
-          item.textContent = `${file.name} · ${output.message}`;
-          if (output.image) {
+          const output = brandOnly ? { image: file } : await processImage(file, { engine: getEngine(), template });
+          item.textContent = output.message ? `${file.name} · ${output.message}` : file.name;
+          if (output.image || brand) {
+            const image = await applyBrand(output.image ?? file, brand, "image/webp");
+            if (brand) item.textContent += " Đã gắn dấu thương hiệu.";
             const link = document.createElement("a");
             link.className = "button";
-            link.href = URL.createObjectURL(output.image);
+            link.href = URL.createObjectURL(image);
             batchUrls.push(link.href);
             link.download = filename(file.name);
             link.textContent = "Tải ảnh";

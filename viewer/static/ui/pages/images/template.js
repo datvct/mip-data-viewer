@@ -11,6 +11,75 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       <option value="">Mặc định của dịch vụ</option>
     </select>
   </label>
+  <details id="brand-panel" class="brand-panel">
+    <summary>Logo thương hiệu</summary>
+    <div class="brand-workspace">
+      <div class="brand-settings">
+        <section class="brand-card" aria-labelledby="brand-logo-heading">
+          <h2 id="brand-logo-heading">Logo</h2>
+          <div class="brand-fields">
+            <label>Logo đã lưu <select id="brand-logo"><option value="">Không gắn logo</option></select></label>
+            <div class="brand-library-actions">
+              <label class="brand-upload">Tải logo lên<input id="brand-files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+              <button id="brand-delete" type="button" hidden>Xóa logo</button>
+            </div>
+          </div>
+          <div id="brand-options" hidden>
+            <div class="brand-fields brand-placement">
+              <label>Vị trí nhanh <select id="brand-position">
+                <option value="">Tùy chỉnh</option>
+                <option value="0,0">Góc trên trái</option><option value="100,0">Góc trên phải</option>
+                <option value="50,50">Giữa ảnh</option><option value="50,100">Giữa cạnh dưới</option>
+                <option value="0,100">Góc dưới trái</option><option value="100,100">Góc dưới phải</option>
+              </select></label>
+              <label>Hướng <select id="brand-angle">
+                <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
+              </select></label>
+              <label>Vị trí ngang <input id="brand-x" type="range" min="0" max="100"></label>
+              <label>Vị trí dọc <input id="brand-y" type="range" min="0" max="100"></label>
+              <label>Kích thước <input id="brand-size" type="range" min="5" max="80"></label>
+              <label>Độ đậm <input id="brand-opacity" type="range" min="10" max="100"></label>
+            </div>
+          </div>
+        </section>
+        <section class="brand-card" aria-labelledby="brand-text-heading">
+          <div class="brand-card-heading">
+            <h2 id="brand-text-heading">Chữ tùy chỉnh</h2>
+            <label class="brand-toggle"><input id="brand-text-enabled" type="checkbox"> Gắn chữ</label>
+          </div>
+          <div id="brand-text-options" hidden>
+            <div class="brand-fields">
+              <label class="brand-wide">Nội dung <input id="brand-text" type="text" maxlength="120" placeholder="Tên thương hiệu hoặc website"></label>
+              <label>Màu chữ <input id="brand-text-color" type="color"></label>
+              <label>Kiểu chữ <select id="brand-text-font">
+                <option value="sans-serif">Không chân</option><option value="serif">Có chân</option><option value="monospace">Đơn cách</option>
+              </select></label>
+              <div class="brand-style-flags brand-wide">
+                <label><input id="brand-text-bold" type="checkbox"> In đậm</label>
+                <label><input id="brand-text-outline" type="checkbox"> Viền tương phản</label>
+              </div>
+              <label>Hướng chữ <select id="brand-text-angle">
+                <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
+              </select></label>
+              <label>Kích thước chữ <input id="brand-text-size" type="range" min="5" max="95"></label>
+              <label>Vị trí ngang <input id="brand-text-x" type="range" min="0" max="100"></label>
+              <label>Vị trí dọc <input id="brand-text-y" type="range" min="0" max="100"></label>
+              <label>Độ đậm màu <input id="brand-text-opacity" type="range" min="10" max="100"></label>
+            </div>
+          </div>
+        </section>
+        <p id="brand-status" role="status"></p>
+      </div>
+      <aside class="brand-card brand-preview-card" aria-labelledby="brand-preview-heading">
+        <h2 id="brand-preview-heading">Xem trước</h2>
+        <div class="brand-stage">
+          <canvas id="brand-preview" width="360" height="220" aria-label="Xem trước logo và chữ. Kéo từng lớp hoặc dùng thanh vị trí ngang và dọc." hidden></canvas>
+          <span class="brand-empty">Chọn logo hoặc nhập chữ để xem trước</span>
+        </div>
+        <p>Kéo logo hoặc chữ để đổi vị trí. Cấu hình được lưu trên trình duyệt này.</p>
+      </aside>
+    </div>
+  </details>
   <section id="single">
     <div class="operation-controls">
       <label>Thao tác
@@ -19,6 +88,7 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
           <option value="combined">Xóa watermark + tách nền</option>
           <option value="white">Nền trắng</option>
           <option value="transparent">Nền trong suốt</option>
+          <option value="brand">Chỉ gắn logo hoặc chữ</option>
         </select>
       </label>
       <label id="background-engine-control" hidden>Công cụ tách nền
@@ -47,13 +117,21 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       </figure>
       <figure>
         <figcaption>Kết quả</figcaption>
-        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><div id="review-regions" aria-hidden="true" hidden></div></div></div>
-        <div class="actions"><a id="download" class="button" download hidden>Tải ảnh</a></div>
+        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><div id="review-regions" aria-hidden="true" hidden></div><div id="crop-overlay" hidden><div id="crop-box" hidden></div></div></div></div>
+        <div class="actions">
+          <a id="download" class="button" download hidden>Tải ảnh</a>
+          <button id="crop-start" type="button" disabled>Cắt ảnh</button>
+          <button id="crop-apply" type="button" hidden disabled>Áp dụng cắt</button>
+          <button id="crop-cancel" type="button" hidden>Hủy cắt</button>
+          <button id="crop-reset" type="button" hidden>Bỏ cắt</button>
+        </div>
       </figure>
     </div>
     <div class="actions">
       <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>
       <button id="brush-toggle" type="button" disabled>Tô vùng còn sót</button>
+      <button id="background-brush-toggle" type="button" aria-pressed="false" hidden disabled>Cọ xóa nền</button>
+      <label id="background-brush-size-control" hidden>Cỡ cọ <input id="background-brush-size" type="range" min="4" max="100" value="24"></label>
       <button id="brush-apply" type="button" hidden disabled>Xử lý vùng đã tô</button>
       <button id="review-toggle" type="button" hidden>Ẩn vùng nghi còn dấu</button>
     </div>
@@ -62,6 +140,12 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
   <section id="batch" hidden>
     <form id="batch-form" class="batch-setup">
       <label>Ảnh cần xử lý <input id="batch-files" type="file" accept="image/png,image/jpeg,image/webp" multiple required></label>
+      <label>Thao tác
+        <select id="batch-operation">
+          <option value="watermark">Xóa watermark</option>
+          <option value="brand">Chỉ gắn logo hoặc chữ</option>
+        </select>
+      </label>
       <label>Mẫu logo (tùy chọn) <input id="template" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <div class="actions"><button type="submit">Xử lý lô</button><button id="stop" type="button" disabled>Dừng sau ảnh hiện tại</button></div>
     </form>
@@ -105,5 +189,5 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       </div>
     </dialog>
   </section>
-  <canvas id="brush" aria-label="Tô vùng watermark bằng chuột" hidden></canvas>
+  <canvas id="brush" aria-label="Tô vùng cần xử lý trên ảnh" hidden></canvas>
 </div>`;

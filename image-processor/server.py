@@ -468,6 +468,64 @@ def red_corner_stamp_mask(image):
     return mask if mask.any() else None
 
 
+def corner_promotion_mask(image, *, flat_only=False):
+    """Find red-orange promotional graphics against a mostly white corner."""
+    height, width = image.shape[:2]
+    top = round(height * .34)
+    if min(top, width) < 16:
+        return None
+    preview = image[:top]
+    hue, saturation, value = cv2.split(cv2.cvtColor(preview, cv2.COLOR_BGR2HSV))
+    warm = ((hue <= 35) | (hue >= 170)) & (saturation >= 85) & (value >= 155)
+    radius = max(2, round(min(height, width) * .008))
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1),
+    )
+    joined = cv2.dilate(warm.astype(np.uint8), kernel)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
+    mask = np.zeros((height, width), np.uint8)
+    for index, (x, y, w, h, _) in enumerate(stats[1:], 1):
+        right, bottom = x + w, y + h
+        at_corner = y <= .10 * height and (
+            (x <= .08 * width and right <= .50 * width)
+            or (right >= .92 * width and x >= .50 * width)
+        )
+        if not (at_corner and .12 * width <= w <= .50 * width
+                and .04 * height <= h <= .30 * height and 1.45 <= w / h <= 3.5):
+            continue
+        left, upper = x - radius, y - radius
+        right, bottom = right + radius, bottom + radius
+        if left < 1 or upper < 1 or right >= width or bottom >= top:
+            continue
+        area = np.s_[upper:bottom, left:right]
+        component = (labels[area] == index).astype(np.uint8)
+        outline, _ = cv2.findContours(
+            component, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
+        )
+        cv2.drawContours(component, outline, -1, 1, cv2.FILLED)
+        rim_pixels = (cv2.dilate(component, np.ones((3, 3), np.uint8)) != 0)
+        rim = preview[area][rim_pixels & (component == 0)]
+        rim_lightness = rim.min(axis=1)
+        if (not flat_only and rim.size
+                and (rim_lightness >= 240).mean() >= .85
+                and .35 <= warm[y:y + h, x:x + w].mean() <= .55):
+            mask[area][component != 0] = 255
+        if rim.size and (rim_lightness >= 240).mean() >= .94:
+            patch = preview[area]
+            frame = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
+            if (frame.min(axis=1) >= 245).mean() >= .98:
+                mask[area] = 255
+            else:
+                # Preserve stronger neutral edges of a nearby device.
+                device_edge = (saturation[area] < 24) & (patch.min(axis=2) < 235)
+                mask[area][(component != 0) | ~device_edge] = 255
+            if left <= radius and preview[upper:bottom, :left].min() >= 240:
+                mask[upper:bottom, :left] = 255
+            if width - right <= radius and preview[upper:bottom, right:].min() >= 240:
+                mask[upper:bottom, right:] = 255
+    return mask if mask.any() else None
+
+
 def blue_corner_marks(image):
     """Find blue overlaid graphics with clear background above and to the outside."""
     height, width = image.shape[:2]
@@ -685,7 +743,10 @@ def review_watermark_mask(image, template, stamp, *, require_margin=False, origi
     preview = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA)
     edge = edge_watermark_mask(preview, require_margin=require_margin)
     review = np.zeros((h, w), dtype=np.uint8) if edge is None else edge
-    for detect in (text_watermark_mask, footer_banner_mask, red_corner_stamp_mask):
+    for detect in (
+        text_watermark_mask, footer_banner_mask, red_corner_stamp_mask,
+        corner_promotion_mask,
+    ):
         mask = detect(preview)
         if mask is not None:
             review |= mask
@@ -728,6 +789,13 @@ def verify_watermark_output(original, result, template=None):
     seal = red_corner_stamp_mask(original)
     if seal is not None:
         marks |= seal
+    promotion = corner_promotion_mask(original)
+    if promotion is not None:
+        marks |= promotion
+    banner = translucent_footer_banner(original)
+    if banner is not None:
+        left, top, right, bottom = banner
+        marks[top:bottom, left:right] = 255
     for area, selected, _ in blue_corner_marks(original):
         marks[area][selected] = 255
     for x, y, w, h, _, _ in framed_corner_badges(original, adjacent=True):
@@ -999,6 +1067,22 @@ def detect_logo_mask(image):
 
 def remove_watermark(image, template, engine="opencv", brush_mask=None):
     automatic = template is None and brush_mask is None
+    promotion = corner_promotion_mask(image) if automatic else None
+    promotion_overlap = None
+    if promotion is not None:
+        flat = corner_promotion_mask(image, flat_only=True)
+        overlapping = promotion.copy()
+        if flat is not None:
+            overlapping[flat != 0] = 0
+        image = image.copy()
+        if flat is not None:
+            image[flat != 0] = 255
+        if overlapping.any():
+            nearby = cv2.dilate(overlapping, np.ones((5, 5), np.uint8))
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            promotion_overlap = (nearby != 0) & (overlapping == 0) & (gray < 220)
+            image = restore_masked(image, overlapping, "opencv")
+        record_engine("opencv")
     use_yolo = engine == "logo-yolo"
     banner = translucent_footer_banner(image) if automatic else None
     if brush_mask is not None:
@@ -1057,6 +1141,7 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
     border_overlays = False
     if automatic:
         restored, border_overlays = remove_framed_corner_badges(restored, engine)
+        border_overlays |= promotion is not None
         if banner is None and (mask is not None or border_overlays or center_processed):
             banner = translucent_footer_banner(restored)
         if banner is None:
@@ -1140,6 +1225,11 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
         if echo_to_review is not None:
             # Chroma correction can still leave a luminance outline.
             review |= cv2.resize(echo_to_review, review.shape[::-1], interpolation=cv2.INTER_AREA)
+    if promotion_overlap is not None:
+        review |= cv2.resize(
+            promotion_overlap.astype(np.uint8) * 255, review.shape[::-1],
+            interpolation=cv2.INTER_AREA,
+        )
     if banner is not None:
         add_footer_review(review, image, restored, banner)
     if tiled_residue is not None:

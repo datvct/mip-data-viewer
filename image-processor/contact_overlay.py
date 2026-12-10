@@ -190,11 +190,16 @@ def translucent_footer_banner(image):
         tile_left = band[:, :tile_width].mean() > band[:, -tile_width:].mean()
         tile = band[:, :tile_width] if tile_left else band[:, -tile_width:]
         text = band[:, tile_width:] if tile_left else band[:, :-tile_width]
-        if tile.mean() < .42 or not .04 <= text.mean() <= .27:
+        if tile.mean() < .42 or not .04 <= text.mean() <= .34:
             continue
+        text_tint = (blue - red)[y:y + h, x:x + w]
+        text_tint = text_tint[:, tile_width:] if tile_left else text_tint[:, :-tile_width]
+        glyphs = has_aligned_glyphs(text, h, text.shape[1]) or has_aligned_glyphs(
+            (text_tint >= 20).astype(np.uint8), h, text.shape[1],
+        )
         above = ink[y - padding:y, x:x + w]
         below = ink[y + h:y + h + padding, x:x + w]
-        if max(above.mean(), below.mean()) > .10 or not has_aligned_glyphs(text, h, text.shape[1]):
+        if max(above.mean(), below.mean()) > .10 or not glyphs:
             continue
         left = 0 if x <= .04 * width else max(0, x - padding)
         right = width if x + w >= .96 * width else min(width, x + w + padding)
