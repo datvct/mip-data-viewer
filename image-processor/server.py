@@ -510,8 +510,7 @@ def corner_promotion_mask(image, *, flat_only=False):
                 and (rim_lightness >= 240).mean() >= .85
                 and .35 <= warm[y:y + h, x:x + w].mean() <= .55):
             mask[area][component != 0] = 255
-        if rim.size and ((rim_lightness >= 245).mean() >= .84
-                         or (rim_lightness >= 240).mean() >= .90):
+        if rim.size and (rim_lightness >= 240).mean() >= .94:
             patch = preview[area]
             frame = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
             if (frame.min(axis=1) >= 245).mean() >= .98:
@@ -1069,6 +1068,7 @@ def detect_logo_mask(image):
 def remove_watermark(image, template, engine="opencv", brush_mask=None):
     automatic = template is None and brush_mask is None
     promotion = corner_promotion_mask(image) if automatic else None
+    promotion_overlap = None
     if promotion is not None:
         flat = corner_promotion_mask(image, flat_only=True)
         overlapping = promotion.copy()
@@ -1078,6 +1078,9 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
         if flat is not None:
             image[flat != 0] = 255
         if overlapping.any():
+            nearby = cv2.dilate(overlapping, np.ones((5, 5), np.uint8))
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            promotion_overlap = (nearby != 0) & (overlapping == 0) & (gray < 220)
             image = restore_masked(image, overlapping, "opencv")
         record_engine("opencv")
     use_yolo = engine == "logo-yolo"
@@ -1222,6 +1225,11 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
         if echo_to_review is not None:
             # Chroma correction can still leave a luminance outline.
             review |= cv2.resize(echo_to_review, review.shape[::-1], interpolation=cv2.INTER_AREA)
+    if promotion_overlap is not None:
+        review |= cv2.resize(
+            promotion_overlap.astype(np.uint8) * 255, review.shape[::-1],
+            interpolation=cv2.INTER_AREA,
+        )
     if banner is not None:
         add_footer_review(review, image, restored, banner)
     if tiled_residue is not None:
