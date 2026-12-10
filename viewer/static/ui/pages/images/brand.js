@@ -6,7 +6,7 @@ const textDefaults = {
   color: "#17252b", font: "sans-serif", bold: true, outline: false,
 };
 
-function makeTextLayer(canvas, text) {
+export function makeTextLayer(canvas, text) {
   const layer = document.createElement("canvas");
   const context = layer.getContext("2d");
   const fontSize = Math.max(72, Math.min(256, Math.ceil(canvas.width / 8)));
@@ -52,7 +52,7 @@ function access(database, mode, operation) {
   });
 }
 
-function layerGeometry(canvas, image, config) {
+export function layerGeometry(canvas, image, config) {
   const angle = config.angle * Math.PI / 180;
   const cos = Math.abs(Math.cos(angle));
   const sin = Math.abs(Math.sin(angle));
@@ -77,7 +77,7 @@ function layerGeometry(canvas, image, config) {
   };
 }
 
-function drawLogo(canvas, image, config) {
+export function drawLogo(canvas, image, config) {
   const context = canvas.getContext("2d");
   const { x, y, width, height, angle } = layerGeometry(canvas, image, config);
   context.save();
@@ -86,6 +86,20 @@ function drawLogo(canvas, image, config) {
   context.globalAlpha = config.opacity / 100;
   context.drawImage(image, -width / 2, -height / 2, width, height);
   context.restore();
+}
+
+export function hitBrandLayer(canvas, layers, point) {
+  for (const layer of [...layers].reverse()) {
+    const geometry = layerGeometry(canvas, layer.image, layer.config);
+    const { angle, x, y, width, height } = geometry;
+    const dx = point.x - x;
+    const dy = point.y - y;
+    const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
+    const localY = dy * Math.cos(angle) - dx * Math.sin(angle);
+    if (Math.abs(localX) <= width / 2 + 5 && Math.abs(localY) <= height / 2 + 5) {
+      return { ...layer, geometry };
+    }
+  }
 }
 
 async function drawBrand(canvas, brand) {
@@ -325,24 +339,10 @@ export function mountBrandLibrary($, isBusy) {
     };
   }
 
-  function hitLayer(point) {
-    for (const layer of layers().reverse()) {
-      const geometry = layerGeometry(preview, layer.image, layer.config);
-      const { angle, x, y, width, height } = geometry;
-      const dx = point.x - x;
-      const dy = point.y - y;
-      const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
-      const localY = dy * Math.cos(angle) - dx * Math.sin(angle);
-      if (Math.abs(localX) <= width / 2 + 5 && Math.abs(localY) <= height / 2 + 5) {
-        return { ...layer, geometry };
-      }
-    }
-  }
-
   preview.addEventListener("pointerdown", (event) => {
     if (drag || event.button !== 0 || isBusy()) return;
     const point = pointerPosition(event);
-    const layer = hitLayer(point);
+    const layer = hitBrandLayer(preview, layers(), point);
     if (!layer) return;
     drag = {
       ...layer, start: point, pointerId: event.pointerId,

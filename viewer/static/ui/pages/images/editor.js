@@ -2,6 +2,7 @@ import { base64, downloadImage, processBackground, processImage } from './api.js
 import { applyBrand } from './brand.js';
 import { eraseBackgroundStroke } from './background-brush.js';
 import { combineCrop, cropImage, mountCropSelection } from './crop.js';
+import { openResultBrandEditor } from './result-brand.js';
 
 export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const engineControl = $("watermark-engine-control");
@@ -23,10 +24,16 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const review = $("review-regions");
   const reviewToggle = $("review-toggle");
   const crop = mountCropSelection($);
+  const brandToggle = $("result-brand-toggle");
+  const brandCanvas = $("result-brand-canvas");
 
   let original;
   let result;
   let fullResult;
+  let baseResult;
+  let resultBrand;
+  let closeBrandEditor;
+  let brandGeneration = 0;
   let cropRegion;
   let watermarkResult;
   let backgroundResult;
@@ -116,6 +123,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   function resetCrop() {
     crop.setActive(false);
     fullResult = cropRegion = undefined;
+    baseResult = resultBrand = undefined;
     $("crop-reset").hidden = true;
   }
 
@@ -133,7 +141,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
 
   async function runSingle(source, mask) {
     if (isBusy()) return;
-    const brand = getBrand();
+    const brand = mask ? resultBrand : getBrand();
     if (operation.value === "brand" && !brand) {
       $("brand-panel").open = true;
       $("brand-logo").focus();
@@ -142,6 +150,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
     setBusy(true);
     try {
+      stopBrandEditor();
       if (!mask) {
         stopBrush();
         resetCrop();
@@ -203,10 +212,13 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         $("result-frame").classList.remove("is-transparent");
       }
       if (result) {
+        const base = result;
         const image = await applyBrand(result, brand, operation.value === "watermark" ? "image/webp" : "image/png");
         if (brand) singleStatus.textContent = [singleStatus.textContent, "Đã gắn dấu thương hiệu."].filter(Boolean).join(" ");
         stopBrush();
         await publishResult(image, cropRegion);
+        baseResult = base;
+        resultBrand = brand;
       }
     } catch (error) {
       singleStatus.textContent = error.message;
@@ -216,6 +228,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   }
 
   operation.addEventListener("change", () => {
+    stopBrandEditor();
     result = watermarkResult = undefined;
     backgroundResult = undefined;
     resetCrop();
@@ -271,6 +284,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   }
 
   brushToggle.addEventListener("click", async () => {
+    stopBrandEditor();
     const wasActive = brushMode === "watermark";
     stopBrush();
     if (wasActive) return;
@@ -284,6 +298,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   });
   backgroundBrush.addEventListener("click", async () => {
+    stopBrandEditor();
     const wasActive = brushMode === "background";
     stopBrush();
     if (wasActive || !backgroundResult) return;
@@ -346,6 +361,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
       const image = await eraseBackgroundStroke(current.image, brush, current.background, cropRegion);
       const branded = await applyBrand(image, current.brand);
       await publishResult(branded, cropRegion);
+      baseResult = image;
       backgroundResult = { ...current, image };
       singleStatus.textContent = "Đã xóa vùng vừa tô. Bạn có thể tô tiếp hoặc tải ảnh.";
     } catch (error) {
@@ -368,6 +384,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
 
   $("crop-start").addEventListener("click", () => {
     if (!fullResult || isBusy()) return;
+    stopBrandEditor();
     stopBrush();
     crop.setActive(true);
     singleStatus.textContent = "Kéo trên ảnh kết quả để chọn vùng muốn giữ.";
@@ -378,6 +395,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   });
   async function updateCrop(region) {
     if (!fullResult || isBusy()) return;
+    stopBrandEditor();
     stopBrush();
     crop.setActive(false);
     setBusy(true);
@@ -395,20 +413,77 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   });
   $("crop-reset").addEventListener("click", () => void updateCrop(undefined));
 
+  function stopBrandEditor() {
+    brandGeneration++;
+    closeBrandEditor?.();
+    closeBrandEditor = undefined;
+    brandCanvas.hidden = true;
+    brandToggle.setAttribute("aria-pressed", "false");
+    brandToggle.textContent = "Di chuyển logo / chữ";
+    $("result-frame").classList.remove("is-brand-editing");
+  }
+
+  async function commitBrand(brand) {
+    setBusy(true);
+    try {
+      const output = await applyBrand(baseResult, brand, fullResult.type);
+      await publishResult(output, cropRegion);
+      resultBrand = brand;
+      if (backgroundResult) backgroundResult = { ...backgroundResult, brand };
+      singleStatus.textContent = "Đã cập nhật vị trí trên ảnh tải xuống.";
+    } catch (error) {
+      stopBrandEditor();
+      singleStatus.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  brandToggle.addEventListener("click", async () => {
+    if (isBusy() || !baseResult || !resultBrand) return;
+    if (closeBrandEditor) {
+      stopBrandEditor();
+      return;
+    }
+    stopBrush();
+    crop.setActive(false);
+    const version = ++brandGeneration;
+    const draft = structuredClone(resultBrand);
+    try {
+      const close = await openResultBrandEditor(brandCanvas, baseResult, draft, cropRegion, {
+        isBusy, onChange: (brand) => void commitBrand(structuredClone(brand)),
+      });
+      if (version !== brandGeneration) {
+        close();
+        return;
+      }
+      closeBrandEditor = close;
+      brandCanvas.hidden = false;
+      brandToggle.setAttribute("aria-pressed", "true");
+      brandToggle.textContent = "Xong di chuyển";
+      $("result-frame").classList.add("is-brand-editing");
+      singleStatus.textContent = "Kéo logo hoặc chữ ngay trên ảnh kết quả.";
+    } catch (error) {
+      singleStatus.textContent = error.message;
+    }
+  });
+
   function updateButtons() {
     $("reprocess").disabled = !original;
     brushToggle.disabled = !original;
     backgroundBrush.disabled = !backgroundResult || !result;
     $("crop-start").disabled = !fullResult;
     $("crop-apply").disabled = !crop.selection;
+    brandToggle.hidden = !resultBrand || !baseResult;
     brushApply.disabled = brush.hidden || brushApply.dataset.painted !== "true";
   }
 
   function dispose() {
+    stopBrandEditor();
     for (const image of [originalImage, resultImage]) {
       if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
     }
   }
 
-  return { updateButtons, updateOperationControls, stopBrush, dispose };
+  return { updateButtons, updateOperationControls, stopBrush, stopBrandEditor, dispose };
 }
