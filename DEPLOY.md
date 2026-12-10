@@ -49,6 +49,26 @@ Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấ
 tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum vẫn theo `go.sum`.
 
 
+## Catalog và n8n
+
+`./deploy.sh` cập nhật viewer, gồm phần kiểm tra link tài liệu hãng và nút tải PDF.
+Container viewer cần truy cập được trang hãng và CDN lưu tài liệu qua HTTP(S).
+Đặt `CATALOG_DATABASE_URL` trong `.env` bằng địa chỉ PostgreSQL mà container
+viewer truy cập được. Nếu dùng dịch vụ PostgreSQL của Compose, dùng host
+`catalog-postgres:5432` trong URL và chạy `COMPOSE_PROFILES=catalog-postgres ./deploy.sh`.
+
+Khi file [`workflows/n8n-full-site-catalog.json`](workflows/n8n-full-site-catalog.json)
+thay đổi, cập nhật workflow **Full Site Catalog** trên n8n server và publish
+phiên bản mới. Kiểm tra credential OpenAI ở hai node tìm tài liệu và soạn nội
+dung. Webhook **Nhận sản phẩm** dùng Header Auth `X-Catalog-Token` với giá trị
+`CATALOG_N8N_TOKEN`. Giữ nguyên Production URL của webhook nếu cập nhật workflow
+hiện tại. Nếu URL thay đổi, sửa `CATALOG_N8N_WEBHOOK_URL` trong `.env` rồi chạy
+lại `./deploy.sh`.
+
+Sau deploy, chọn một sản phẩm trong **Xem trước catalog**, bấm **Tìm tài liệu
+hãng và biên tập**, rồi thử tải PDF trong **Tài liệu đính kèm**. Bước kiểm tra
+link chạy khi viewer xử lý nội dung của sản phẩm.
+
 ## Lệnh hay dùng
 
 Tab **Nguồn hãng → Tìm trên web** dùng SearXNG của MIP với định dạng JSON.

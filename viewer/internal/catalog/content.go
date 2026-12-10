@@ -261,6 +261,7 @@ func (service *Service) processContentBatch(ctx, pause context.Context, db *cata
 		if err == nil {
 			var written []catalogContentResult
 			written, retry, err = resultsFromDrafts(requests, queued, drafts)
+			checkCatalogDocuments(ctx, written)
 			results = append(results, written...)
 			for _, result := range written {
 				succeeded = succeeded || result.Status == "draft"

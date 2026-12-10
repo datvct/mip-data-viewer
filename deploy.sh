@@ -43,4 +43,7 @@ PORT=$(grep -E '^PORT=' .env | tail -1 | cut -d= -f2-); PORT=${PORT:-8765}
 if [ -n "$DOMAIN" ]; then echo "Xong. Website: https://$DOMAIN  (trong mạng LAN: http://<IP-máy-chủ>:$PORT)"; else echo "Xong. Website: http://<IP-máy-chủ>:$PORT"; fi
 echo "Đang có $n website đã nạp dữ liệu."
 if [ "$n" = "0" ]; then echo "Chưa có dữ liệu: copy viewer/data/sites/*.db từ máy cũ lên, hoặc tải dump lên ở mục Nạp dữ liệu."; fi
+if [ -n "${CATALOG_N8N_WEBHOOK_URL:-}" ] || grep -Eq "^CATALOG_N8N_WEBHOOK_URL=[[:space:]]*['\"]?https?://" .env; then
+  echo "Catalog n8n: cập nhật và publish workflow Full Site Catalog trên máy chủ n8n khi file workflow thay đổi. Xem DEPLOY.md."
+fi
 echo "Đặt mật khẩu xem cho nhân viên: đăng nhập quản trị → menu góc phải → Đổi mật khẩu."
