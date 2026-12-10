@@ -108,7 +108,16 @@ func (service *Service) imageBackgroundAPI(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	response, err := service.processor.ChangeBackground(ctx, input)
 	if err != nil {
-		httpx.WriteJSON(w, http.StatusServiceUnavailable, M{"error": "Chưa kết nối được dịch vụ xử lí ảnh cục bộ. Hãy chạy ./run-local.sh."})
+		engine := service.processor.BackgroundEngine(input)
+		label := "dịch vụ tách nền OpenCV"
+		if engine == "withoutbg" {
+			label = "dịch vụ withoutBG v4"
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			httpx.WriteJSON(w, http.StatusGatewayTimeout, M{"error": "Đã hết thời gian chờ " + label + ". Kiểm tra log và tài nguyên máy chủ."})
+		} else {
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, M{"error": "Không nhận được phản hồi từ " + label + ". Kiểm tra trạng thái và log của dịch vụ trên máy chủ."})
+		}
 		return
 	}
 	defer response.Body.Close()
