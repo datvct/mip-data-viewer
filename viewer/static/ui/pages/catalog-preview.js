@@ -71,6 +71,10 @@ function productPreview(item, site) {
   const specs = item.specifications || [];
   const documents = (item.document_urls || []).filter(url => /^https?:\/\//i.test(url));
   const manufacturerSources = (item.manufacturer_sources || []).filter(url => /^https?:\/\//i.test(url));
+  const documentLinks = new Map((item.manufacturer_references || [])
+    .filter(ref => ref.download_page)
+    .map(ref => [ref.url, '/api/catalog/document?' + new URLSearchParams({ site, id: item.id, url: ref.url })]));
+  const documentLink = url => `<a href="${esc(documentLinks.get(url) || url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a>`;
   const manufacturerReferences = (item.manufacturer_references || []).filter(ref =>
     manufacturerSources.includes(ref.url) && ref.specifications?.length);
   const parts = item.product_parts || [];
@@ -148,12 +152,12 @@ function productPreview(item, site) {
       <ul>${parts.map(part => `<li><strong>${esc(part.name)}</strong> · ${esc(partLabels[part.kind])}${part.details ? `<div>${esc(part.details)}</div>` : ''}</li>`).join('')}</ul>
     </section>` : ''}
     ${manufacturerSources.length ? `<section class="preview-section">
-      <h3>Nguồn chính hãng dùng để biên tập</h3>
-      <ul>${manufacturerSources.map(url => `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a></li>`).join('')}</ul>
+      <h3>Nguồn chính hãng</h3>
+      <ul>${manufacturerSources.map(url => `<li>${documentLink(url)}</li>`).join('')}</ul>
     </section>` : ''}
     ${documents.length ? `<section class="preview-section">
       <h3>Tài liệu đính kèm <span class="small muted">(${fmt(documents.length)})</span></h3>
-      <ul>${documents.map(url => `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a></li>`).join('')}</ul>
+      <ul>${documents.map(url => `<li>${documentLink(url)}</li>`).join('')}</ul>
     </section>` : ''}`;
 }
 
