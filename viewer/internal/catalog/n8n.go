@@ -34,15 +34,18 @@ type catalogDispatchInput struct {
 }
 
 type catalogDraft struct {
-	JobID            string   `json:"job_id"`
-	Status           string   `json:"status"`
-	Error            string   `json:"error"`
-	Title            string   `json:"title"`
-	Description      string   `json:"description"`
-	ShortDescription string   `json:"short_description"`
-	SEOTitle         string   `json:"seo_title"`
-	MetaDescription  string   `json:"meta_description"`
-	ReviewNotes      []string `json:"review_notes"`
+	JobID                  string                         `json:"job_id"`
+	Status                 string                         `json:"status"`
+	Error                  string                         `json:"error"`
+	Title                  string                         `json:"title"`
+	Description            string                         `json:"description"`
+	ShortDescription       string                         `json:"short_description"`
+	SEOTitle               string                         `json:"seo_title"`
+	MetaDescription        string                         `json:"meta_description"`
+	ReviewNotes            []string                       `json:"review_notes"`
+	ManufacturerSources    []string                       `json:"manufacturer_sources"`
+	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
+	Parts                  []catalogPart                  `json:"product_parts"`
 }
 
 func configuredCatalogDispatcher() *catalogDispatcher {
@@ -61,7 +64,7 @@ func configuredCatalogDispatcher() *catalogDispatcher {
 		interval = time.Duration(min(ms, 10000)) * time.Millisecond
 	}
 	return &catalogDispatcher{endpoint: endpoint, token: token, batchSize: batchSize, batchInterval: interval, client: &http.Client{
-		Timeout:       95 * time.Second,
+		Timeout:       125 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }

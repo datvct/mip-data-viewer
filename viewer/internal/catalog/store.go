@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"crawlviewer/internal/images"
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS products (
 	title TEXT, description TEXT, short_description TEXT, seo_title TEXT, meta_description TEXT,
 	specifications_json TEXT, review_notes_json TEXT, source_snapshot_json TEXT,
 	website_category_path_json TEXT, document_urls_json TEXT, source_payload_json TEXT, product_details_json TEXT,
+	manufacturer_sources_json TEXT, product_parts_json TEXT, manufacturer_references_json TEXT, source_parts_json TEXT,
 	processed_image_url TEXT, content_status TEXT NOT NULL DEFAULT 'pending',
 	image_gallery_json TEXT, processed_image_urls_json TEXT,
 	image_status TEXT NOT NULL DEFAULT 'pending', content_error TEXT, image_error TEXT,
@@ -58,7 +60,11 @@ const publishableProducts = `publishable_products AS
 		specifications_json, processed_image_url AS image_url, source_snapshot_json, website_category_path_json,
 		COALESCE(document_urls_json,'[]') AS document_urls_json,
 		COALESCE(processed_image_urls_json,'[]') AS processed_image_urls_json,
-		COALESCE(product_details_json,'[]') AS product_details_json
+		COALESCE(product_details_json,'[]') AS product_details_json,
+		COALESCE(manufacturer_sources_json,'[]') AS manufacturer_sources_json,
+		COALESCE(product_parts_json,'[]') AS product_parts_json,
+		COALESCE(manufacturer_references_json,'[]') AS manufacturer_references_json,
+		COALESCE(source_parts_json,'[]') AS source_parts_json
 	FROM products WHERE current=1 AND ` + publishableCatalogRow + `;`
 
 const websiteMetadataComplete = `COALESCE(website_category_path_json,'[]')<>'[]'
@@ -82,21 +88,45 @@ type catalogSpec struct {
 	Value string `json:"value"`
 }
 
+type catalogPart struct {
+	Name    string `json:"name"`
+	Details string `json:"details"`
+	Kind    string `json:"kind"`
+}
+
+type catalogManufacturerSpec struct {
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	Context string `json:"context"`
+}
+
+type catalogManufacturerReference struct {
+	URL            string                    `json:"url"`
+	Title          string                    `json:"title"`
+	Facts          string                    `json:"facts"`
+	Specifications []catalogManufacturerSpec `json:"specifications"`
+	Parts          []catalogPart             `json:"parts"`
+}
+
 type catalogContentResult struct {
-	Site             string                  `json:"site"`
-	Key              string                  `json:"product_key"`
-	Revision         string                  `json:"revision"`
-	After            int64                   `json:"after"`
-	Status           string                  `json:"status"`
-	Error            string                  `json:"error"`
-	Title            string                  `json:"title"`
-	Description      string                  `json:"description"`
-	ShortDescription string                  `json:"short_description"`
-	SEOTitle         string                  `json:"seo_title"`
-	MetaDescription  string                  `json:"meta_description"`
-	Specs            []catalogSpec           `json:"specifications"`
-	ReviewNotes      []string                `json:"review_notes"`
-	Snapshot         *catalogProductSnapshot `json:"-"`
+	Site                   string                         `json:"site"`
+	Key                    string                         `json:"product_key"`
+	Revision               string                         `json:"revision"`
+	After                  int64                          `json:"after"`
+	Status                 string                         `json:"status"`
+	Error                  string                         `json:"error"`
+	Title                  string                         `json:"title"`
+	Description            string                         `json:"description"`
+	ShortDescription       string                         `json:"short_description"`
+	SEOTitle               string                         `json:"seo_title"`
+	MetaDescription        string                         `json:"meta_description"`
+	Specs                  []catalogSpec                  `json:"specifications"`
+	ReviewNotes            []string                       `json:"review_notes"`
+	ManufacturerSources    []string                       `json:"manufacturer_sources"`
+	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
+	Parts                  []catalogPart                  `json:"product_parts"`
+	Snapshot               *catalogProductSnapshot        `json:"-"`
+	refresh                bool
 }
 
 func (input catalogContentResult) valid() bool {
@@ -193,7 +223,7 @@ func initSQLiteCatalog(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, catalogTables); err != nil {
 		return err
 	}
-	for _, column := range []string{"source_snapshot_json", "website_category_path_json", "document_urls_json", "source_payload_json", "image_gallery_json", "processed_image_urls_json", "product_details_json"} {
+	for _, column := range []string{"source_snapshot_json", "website_category_path_json", "document_urls_json", "source_payload_json", "image_gallery_json", "processed_image_urls_json", "product_details_json", "manufacturer_sources_json", "product_parts_json", "manufacturer_references_json", "source_parts_json"} {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('products') WHERE name=$1)", column).Scan(&exists); err != nil {
 			return err
@@ -272,6 +302,10 @@ func seedCatalog(ctx context.Context, src *sql.DB, db *catalogDatabase, site str
 		document_urls_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.document_urls_json END,
 		source_payload_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.source_payload_json END,
 		product_details_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.product_details_json END,
+		manufacturer_sources_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.manufacturer_sources_json END,
+		product_parts_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.product_parts_json END,
+		manufacturer_references_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.manufacturer_references_json END,
+		source_parts_json=CASE WHEN products.source_revision<>excluded.source_revision THEN NULL ELSE products.source_parts_json END,
 		original_image=excluded.original_image,source_revision=excluded.source_revision,
 		original_title=excluded.original_title,sku=excluded.sku,brand=excluded.brand,category=excluded.category,
 		website_category_path_json=excluded.website_category_path_json`)
@@ -435,16 +469,39 @@ func updateCatalogContent(ctx context.Context, db catalogContentWriter, input ca
 	}
 	specs, _ := json.Marshal(input.Specs)
 	notes, _ := json.Marshal(input.ReviewNotes)
+	officialSources := normalizeDocumentURLs("", input.ManufacturerSources)
+	references := make([]catalogManufacturerReference, 0, len(input.ManufacturerReferences))
+	parts := append([]catalogPart{}, input.Parts...)
+	for _, reference := range input.ManufacturerReferences {
+		reference.URL = strings.TrimSpace(reference.URL)
+		if !slices.Contains(officialSources, reference.URL) {
+			continue
+		}
+		specifications := make([]catalogManufacturerSpec, 0, len(reference.Specifications))
+		for _, spec := range reference.Specifications {
+			spec.Name, spec.Value, spec.Context = strings.TrimSpace(spec.Name), strings.TrimSpace(spec.Value), strings.TrimSpace(spec.Context)
+			if spec.Name != "" || spec.Value != "" {
+				specifications = append(specifications, spec)
+			}
+		}
+		reference.Specifications = specifications
+		reference.Parts = normalizeCatalogParts(reference.Parts)
+		parts = append(parts, reference.Parts...)
+		references = append(references, reference)
+	}
+	partsJSON, _ := json.Marshal(normalizeCatalogParts(parts))
+	referencesJSON, _ := json.Marshal(references)
+	sourcesJSON, _ := json.Marshal(officialSources)
 	snapshot, err := snapshotJSON(input.Snapshot)
 	if err != nil {
 		return false, err
 	}
-	var documents any
-	var details any
+	var documents, details, sourceParts any
 	var archive string
 	if input.Snapshot != nil {
-		documents = documentURLsJSON(input.Snapshot.Source.URL, input.Snapshot.Product.Documents)
-		details = sourceProductDetailsJSON(input.Snapshot.Product.Specs)
+		documents = documentURLsJSON(input.Snapshot.Source.URL, append(append([]string{}, officialSources...), input.Snapshot.Product.Documents...))
+		details = sourceProductDetailsJSON(input.Snapshot.Product.productDetails())
+		sourceParts = sourcePartsJSON(input.Snapshot.Product.SourceParts)
 		archive, err = catalogSourceJSON(input.Snapshot.sourceRecord)
 		if err != nil {
 			return false, err
@@ -459,14 +516,36 @@ func updateCatalogContent(ctx context.Context, db catalogContentWriter, input ca
 		specifications_json=CASE WHEN $1='error' THEN specifications_json ELSE $8 END,
 		review_notes_json=CASE WHEN $1='error' THEN review_notes_json ELSE $9 END,
 		source_snapshot_json=COALESCE(NULLIF($10,''),source_snapshot_json),
-		document_urls_json=COALESCE($11,document_urls_json),
+		document_urls_json=CASE WHEN $1='error' THEN document_urls_json ELSE COALESCE($11,document_urls_json) END,
 		source_payload_json=COALESCE(NULLIF($12,''),source_payload_json),
-		product_details_json=COALESCE($13,product_details_json)
-		WHERE product_key=$14 AND source_revision=$15 AND site=$16 AND current=1 AND content_status='pending'`,
-		state, input.Error, input.Title, input.Description, input.ShortDescription, input.SEOTitle, input.MetaDescription, string(specs), string(notes), snapshot, documents, archive, details, input.Key, input.Revision, input.Site)
+		product_details_json=COALESCE($13,product_details_json),
+		manufacturer_sources_json=CASE WHEN $1='error' THEN manufacturer_sources_json ELSE $14 END,
+		product_parts_json=CASE WHEN $1='error' THEN product_parts_json ELSE $15 END,
+		manufacturer_references_json=CASE WHEN $1='error' THEN manufacturer_references_json ELSE $16 END,
+		source_parts_json=COALESCE($17,source_parts_json)
+		WHERE product_key=$18 AND source_revision=$19 AND site=$20 AND current=1
+		AND (content_status='pending' OR ($21 AND $1<>'error'))`,
+		state, input.Error, input.Title, input.Description, input.ShortDescription, input.SEOTitle, input.MetaDescription, string(specs), string(notes), snapshot, documents, archive, details,
+		string(sourcesJSON), string(partsJSON), string(referencesJSON), sourceParts, input.Key, input.Revision, input.Site, input.refresh)
 	if err != nil {
 		return false, err
 	}
 	n, err := result.RowsAffected()
 	return n > 0, err
+}
+
+func normalizeCatalogParts(input []catalogPart) []catalogPart {
+	parts := make([]catalogPart, 0, len(input))
+	seenParts := make(map[catalogPart]bool, len(input))
+	for _, part := range input {
+		part.Name, part.Details = strings.TrimSpace(part.Name), strings.TrimSpace(part.Details)
+		switch part.Kind {
+		case "component", "included_accessory", "optional_accessory", "accessory":
+			if part.Name != "" && !seenParts[part] {
+				parts = append(parts, part)
+				seenParts[part] = true
+			}
+		}
+	}
+	return parts
 }

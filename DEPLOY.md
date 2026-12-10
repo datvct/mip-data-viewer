@@ -42,6 +42,11 @@ Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặ
 `withoutbg_model_cache` lưu model để dùng lại khi cập nhật hoặc khởi động lại.
 Nếu tách nền gặp lỗi, xem log bằng `docker compose logs --tail=100 withoutbg`.
 
+Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
+Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấy trực
+tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum vẫn theo `go.sum`.
+
+
 ## Lệnh hay dùng
 
 ```bash
