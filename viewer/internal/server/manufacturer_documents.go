@@ -73,25 +73,37 @@ type manufacturerResearch struct {
 
 func fetchManufacturerPage(ctx context.Context, page manufacturerLink, model string) manufacturerPage {
 	u, err := url.Parse(page.URL)
-	if err != nil || !documentWebURL(u) || strings.EqualFold(path.Ext(u.Path), ".pdf") {
+	if err != nil || !documentWebURL(u) {
 		return manufacturerPage{}
 	}
 	u.Fragment = ""
 	if isDriveFile(u) {
 		return readDriveDocument(ctx, u)
 	}
+	if name := documentURLName(u); name != "" {
+		return manufacturerPage{Links: []manufacturerLink{{URL: u.String(), Title: name, Kind: "document"}}}
+	}
+	if sharedDocumentLink(u) {
+		return manufacturerPage{Links: []manufacturerLink{{URL: u.String(), Title: "Tài liệu chia sẻ", Kind: "shared"}}}
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return manufacturerPage{}
 	}
-	request.Header.Set("Accept", "text/html, application/xhtml+xml;q=0.9")
+	request.Header.Set("Accept", "text/html, application/xhtml+xml, application/pdf, */*;q=0.5")
 	response, err := documentPageClient.Do(request)
 	if err != nil {
 		return manufacturerPage{}
 	}
 	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return manufacturerPage{}
+	}
+	if name := documentResponseName(response.Header, response.Request.URL); name != "" {
+		return manufacturerPage{Links: []manufacturerLink{{URL: u.String(), Title: name, Kind: "document"}}}
+	}
 	mimeType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if response.StatusCode != http.StatusOK || (mimeType != "text/html" && mimeType != "application/xhtml+xml") {
+	if mimeType != "text/html" && mimeType != "application/xhtml+xml" {
 		return manufacturerPage{}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxDocumentPageBytes+1))
@@ -153,7 +165,7 @@ func readDriveDocument(ctx context.Context, u *url.URL) manufacturerPage {
 }
 
 func matchesDocumentModel(link manufacturerLink, model string) bool {
-	return link.Kind == "drive" || len(model) < 4 || strings.Contains(searchIdentifier(link.Title+" "+link.URL), model)
+	return link.Kind == "drive" || link.Kind == "shared" || len(model) < 4 || strings.Contains(searchIdentifier(link.Title+" "+link.URL), model)
 }
 
 func extractPageDocuments(body io.Reader, base *url.URL) []manufacturerLink {
@@ -183,11 +195,19 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 			if title == "" || title == href {
 				title = "Tài liệu Google Drive"
 			}
-		} else if !explicit && !strings.EqualFold(path.Ext(u.Path), ".pdf") {
-			return
+		} else if sharedDocumentLink(u) {
+			kind = "shared"
+		} else if documentURLName(u) == "" && !explicit {
+			if !downloadLabel.MatchString(title) || !strings.Contains(strings.ToLower(u.Path), "download") {
+				return
+			}
+			kind = "download"
 		}
 		if title == "" {
-			title = path.Base(u.Path)
+			title = documentURLName(u)
+			if title == "" {
+				title = path.Base(u.Path)
+			}
 		}
 		seen[u.String()] = true
 		links = append(links, manufacturerLink{URL: u.String(), Title: title, PageURL: base.String(), Kind: kind})
@@ -230,7 +250,7 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 			title = strings.Join(strings.Fields(strings.Join(words, " ")), " ")
 		}
 		add(href, title, strings.EqualFold(attrs["type"], "application/pdf") ||
-			strings.EqualFold(path.Ext(attrs["download"]), ".pdf"))
+			documentFileName(attrs["download"]))
 		for _, name := range []string{"data-download-url", "data-document-url", "data-pdf-url"} {
 			add(attrs[name], title, true)
 		}
@@ -269,7 +289,7 @@ func discoverManufacturerPages(ctx context.Context, pages []manufacturerLink, mo
 			result.Pages = append(result.Pages, page)
 		}
 		for _, link := range page.Links {
-			if len(result.Documents) >= 8 || seen[link.URL] || !matchesDocumentModel(link, model) {
+			if len(result.Documents) >= 8 || seen[link.URL] || (link.PageURL != "" && !matchesDocumentModel(link, model)) {
 				continue
 			}
 			seen[link.URL] = true

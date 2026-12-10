@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -76,5 +77,30 @@ func TestExtractDriveDocuments(t *testing.T) {
 	`), base)
 	if len(links) != 1 || links[0].Kind != "drive" || !matchesDocumentModel(links[0], "th665009015") {
 		t.Fatalf("unexpected Drive documents: %+v", links)
+	}
+}
+
+func TestExtractAlternativeDocumentLinks(t *testing.T) {
+	base, _ := url.Parse("https://example.test/product")
+	links := extractPageDocuments(strings.NewReader(`
+		<a href="/manuals/scope-v2.docx">Manual</a>
+		<a href="/fetch?id=42&amp;filename=scope-v2.xlsx">Specs</a>
+		<a href="/download/42">Scope V2 datasheet</a>
+		<a href="https://www.dropbox.com/scl/fi/abc/manual?rlkey=key">Manual</a>
+		<a href="https://1drv.ms/b/s!abc">Shared PDF</a>
+		<a href="https://www.dropbox.com/scl/fo/abc">Folder</a>
+		<a href="/download/app">Download software</a>
+	`), base)
+	if len(links) != 5 || links[2].Kind != "download" ||
+		links[3].Kind != "shared" || links[4].Kind != "shared" {
+		t.Fatalf("unexpected document links: %+v", links)
+	}
+}
+
+func TestDocumentResponseNameUsesAttachmentMetadata(t *testing.T) {
+	target, _ := url.Parse("https://example.test/download/42")
+	header := http.Header{"Content-Disposition": {"attachment; filename*=UTF-8''Scope%20V2.pdf"}}
+	if got := documentResponseName(header, target); got != "Scope V2.pdf" {
+		t.Fatalf("unexpected attachment title: %q", got)
 	}
 }

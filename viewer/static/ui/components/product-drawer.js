@@ -59,7 +59,7 @@ function researchLinks(links, canReadPage = false) {
       ${/^https?:\/\//i.test(link.page_url || "") ?
         ` <a class="muted" href="${esc(link.page_url)}" target="_blank" rel="noopener noreferrer">Trang chứa tài liệu ↗</a>` : ""}
       ${link.kind === "drive" ? ` <span class="muted">Google Drive · Kiểm tra dòng thiết bị trong tài liệu</span>` : ""}
-      ${canReadPage && !["document", "drive"].includes(link.kind) && !/\.pdf(?:[?#]|$)/i.test(link.url)
+      ${canReadPage && !["document", "drive", "shared", "download"].includes(link.kind) && !/\.(?:pdf|docx?|xlsx?|pptx?|odt|ods)(?:[?#]|$)/i.test(link.url)
         ? ` <button type="button" class="btn source-read-button" data-read-source="${esc(link.url)}">Đọc nội dung</button>` : ""}</li>`
   ).join("");
 }
@@ -91,13 +91,13 @@ function researchLinksForPage(url) {
 
 function manufacturerPreview(status) {
   if (!status) return '<p class="muted">Chọn Đọc nội dung ở một kết quả hoặc dán link trang sản phẩm.</p>';
-  if (status.pending) return '<p>Đang đọc nội dung và tìm tài liệu PDF…</p>';
+  if (status.pending) return '<p>Đang đọc nội dung và tìm tài liệu…</p>';
   if (status.error) return `<p>${esc(status.error)}</p>`;
   const pages = status.pages || [];
   const documents = status.documents || [];
   const driveOnly = !pages.length && documents.length > 0 && documents.every(link => link.kind === "drive");
   return `
-    <p class="muted">${driveOnly ? "Mở tài liệu trong Google Drive" : pages.length ? `Đã đọc ${pages.length} trang` : "Chưa lấy được nội dung trang"} ·
+    <p class="muted">${driveOnly ? "Mở tài liệu trong Google Drive" : pages.length ? `Đã đọc ${pages.length} trang` : documents.length ? "Mở tài liệu từ liên kết bên dưới" : "Chưa lấy được nội dung trang"} ·
       ${documents.length ? `Tìm thấy ${documents.length} tài liệu` : "Chưa thấy tài liệu khớp mã thiết bị"}</p>
     ${documents.length ? `<ul class="docs">${researchLinks(documents)}</ul>` : ""}
     ${pages.map((page, index) => `
