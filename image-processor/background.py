@@ -1,9 +1,14 @@
 """Segment an item from its background and export a PNG."""
 
 from functools import lru_cache
+import logging
+from time import monotonic
 
 import cv2
 import numpy as np
+
+
+logger = logging.getLogger(__name__)
 
 
 class BackgroundEngineError(RuntimeError):
@@ -18,7 +23,19 @@ def withoutbg_model():
         raise BackgroundEngineError(
             "Chưa cài withoutBG trong môi trường Python của dịch vụ xử lý ảnh."
         ) from error
-    return WithoutBG.open_weights(providers=["CPUExecutionProvider"])
+    logger.info("withoutBG: starting model load (downloads weights if not cached)")
+    started = monotonic()
+    try:
+        model = WithoutBG.open_weights(providers=["CPUExecutionProvider"])
+        model.preload()
+    except Exception as error:
+        logger.error("withoutBG: model load failed after %.1fs (%s)",
+                     monotonic() - started, type(error).__name__)
+        raise BackgroundEngineError(
+            "Không nạp được model withoutBG. Kiểm tra mạng, bộ nhớ và log của dịch vụ withoutbg."
+        ) from error
+    logger.info("withoutBG: model ready in %.1fs", monotonic() - started)
+    return model
 
 
 def withoutbg_alpha(color):
@@ -27,13 +44,16 @@ def withoutbg_alpha(color):
         from PIL import Image
 
         source = Image.fromarray(cv2.cvtColor(color, cv2.COLOR_BGR2RGB))
+        started = monotonic()
+        logger.info("withoutBG: processing %dx%d image", source.width, source.height)
         cutout = model.remove_background(source)
+        logger.info("withoutBG: image processed in %.1fs", monotonic() - started)
         opacity = np.asarray(cutout.getchannel("A"))
     except BackgroundEngineError:
         raise
     except Exception as error:
         raise BackgroundEngineError(
-            "withoutBG chưa tách được nền. Kiểm tra kết nối tải model hoặc đường dẫn model cục bộ."
+            "withoutBG đã nạp model nhưng không xử lý được ảnh. Kiểm tra log của dịch vụ withoutbg."
         ) from error
     if opacity.shape != color.shape[:2]:
         height, width = color.shape[:2]

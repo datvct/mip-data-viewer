@@ -31,7 +31,7 @@ func TestChangeBackgroundRoutesModelAndGuidedRequestsSeparately(t *testing.T) {
 		{name: "default", processor: "model", sentEngine: "withoutbg"},
 		{name: "explicit model", engine: "withoutbg", processor: "model", sentEngine: "withoutbg"},
 		{name: "explicit OpenCV", engine: "opencv", processor: "general", sentEngine: "opencv"},
-		{name: "guided region", processor: "general", region: []float64{.1, .2, .7, .8}},
+		{name: "guided region", processor: "general", sentEngine: "opencv", region: []float64{.1, .2, .7, .8}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response, err := client.ChangeBackground(t.Context(), BackgroundInput{

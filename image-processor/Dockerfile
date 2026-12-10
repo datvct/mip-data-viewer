@@ -20,3 +20,4 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && python -c 'import onnxruntime; from withoutbg import WithoutBG; assert "CPUExecutionProvider" in onnxruntime.get_available_providers()'
 
 FROM processor AS standard
+COPY . .

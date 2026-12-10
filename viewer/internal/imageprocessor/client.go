@@ -63,14 +63,27 @@ func (c *Client) RemoveWatermark(ctx context.Context, input WatermarkInput) (*ht
 }
 
 func (c *Client) ChangeBackground(ctx context.Context, input BackgroundInput) (*http.Response, error) {
-	if c.backgroundEndpoint != "" && len(input.Region) == 0 &&
-		(input.Engine == "" || input.Engine == "withoutbg") {
-		input.Engine = "withoutbg"
+	input.Engine = c.BackgroundEngine(input)
+	if c.backgroundEndpoint != "" && input.Engine == "withoutbg" {
 		processor := *c
 		processor.endpoint = c.backgroundEndpoint
 		return processor.request(ctx, http.MethodPost, "/background", input)
 	}
 	return c.request(ctx, http.MethodPost, "/background", input)
+}
+
+// BackgroundEngine returns the engine used for this request.
+func (c *Client) BackgroundEngine(input BackgroundInput) string {
+	if len(input.Region) != 0 {
+		return "opencv"
+	}
+	if input.Engine != "" {
+		return input.Engine
+	}
+	if c.backgroundEndpoint != "" {
+		return "withoutbg"
+	}
+	return "opencv"
 }
 
 func (c *Client) Capabilities(ctx context.Context) (*http.Response, error) {

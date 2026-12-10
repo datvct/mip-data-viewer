@@ -38,9 +38,11 @@ Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 ```
 
 Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặc định cho chế
-độ tách nền. Lần xử lý đầu cần kết nối Hugging Face để tải trọng số. Volume
-`withoutbg_model_cache` lưu model để dùng lại khi cập nhật hoặc khởi động lại.
-Nếu tách nền gặp lỗi, xem log bằng `docker compose logs --tail=100 withoutbg`.
+độ tách nền. Lần build chưa có cache cần kết nối Hugging Face để tải và kiểm
+tra model CPU. Trọng số nằm trong image Docker. Khi khởi động, dịch vụ nạp
+model ở chế độ offline và chỉ báo healthy sau khi nạp thành công. Nếu build
+hoặc khởi động gặp lỗi, kiểm tra mạng, dung lượng đĩa, RAM và log
+`docker compose logs --tail=100 withoutbg`.
 
 Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
 Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấy trực
@@ -68,6 +70,24 @@ hãng và biên tập**, rồi thử tải PDF trong **Tài liệu đính kèm**
 link chạy khi viewer xử lý nội dung của sản phẩm.
 
 ## Lệnh hay dùng
+
+Tab **Nguồn hãng → Tìm trên web** dùng SearXNG của MIP với định dạng JSON.
+App thử Google trước rồi thử Bing/DuckDuckGo nếu cần. Đặt `SEARXNG_URL` trong
+`.env` thành địa chỉ SearXNG mà
+container viewer truy cập được. Khi chạy local, mặc định là
+`http://127.0.0.1:8888`. Các nút mở Google trong trình duyệt vẫn dùng được
+khi SearXNG chưa chạy hoặc đang gặp CAPTCHA. Có thể dán trực tiếp link trang
+sản phẩm vào tab **Nguồn hãng** để đọc tài liệu trên trang đó.
+
+Viewer đọc HTML trước rồi dùng Playwright + Chromium để mở các mục tài
+liệu nếu HTML chưa có link khớp mã thiết bị. Dockerfile cài Chromium khi
+build image viewer. Để cài Chromium cho môi trường chạy local:
+
+```bash
+cd viewer/manufacturer-browser
+npm ci
+npx playwright install --only-shell chromium
+```
 
 ```bash
 docker compose logs -f viewer                                   # xem log

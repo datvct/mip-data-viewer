@@ -6,3 +6,5 @@ viewer/crawl-viewer
 .git
 .claude
 .env
+
+**/node_modules

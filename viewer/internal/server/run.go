@@ -67,6 +67,7 @@ func Run(assets fs.FS) {
 
 	mux := http.NewServeMux()
 	registerBrowseRoutes(mux, sources, productImages)
+	mux.HandleFunc("/api/item/manufacturer", manufacturerLookupHandler(sources))
 	productImages.RegisterRoutes(mux)
 	catalogs.RegisterRoutes(mux)
 	mux.Handle("/api/import/", importer)

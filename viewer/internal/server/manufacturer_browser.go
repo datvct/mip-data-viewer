@@ -1,0 +1,130 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+const maxDocumentPageBytes = 2 << 20
+
+var manufacturerBrowserSlots = make(chan struct{}, 2)
+
+func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, body []byte) manufacturerPage {
+	const script = "manufacturer-browser/render.mjs"
+	if _, err := os.Stat(script); err != nil {
+		return manufacturerPage{}
+	}
+	if _, err := os.Stat("manufacturer-browser/node_modules/playwright/package.json"); err != nil {
+		return manufacturerPage{}
+	}
+	select {
+	case manufacturerBrowserSlots <- struct{}{}:
+		defer func() { <-manufacturerBrowserSlots }()
+	case <-ctx.Done():
+		return manufacturerPage{}
+	}
+
+	renderCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
+	defer cancel()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return manufacturerPage{}
+	}
+	token := rand.Text()
+	gateway := &http.Server{
+		ReadHeaderTimeout: 2 * time.Second,
+		Handler:           documentResourceGateway(page, mimeType, body, token),
+	}
+	go gateway.Serve(listener)
+	defer gateway.Close()
+
+	cmd := exec.CommandContext(renderCtx, "node", script, page.String(), "http://"+listener.Addr().String(), token)
+	cmd.Stderr = io.Discard
+	output, err := cmd.Output()
+	if err != nil {
+		if renderCtx.Err() == nil {
+			log.Printf("manufacturer browser: %v", err)
+		}
+		return manufacturerPage{}
+	}
+	var snapshots []string
+	if err := json.Unmarshal(output, &snapshots); err != nil {
+		return manufacturerPage{}
+	}
+	result := manufacturerPage{}
+	for _, snapshot := range snapshots {
+		read := readManufacturerPage([]byte(snapshot), page)
+		result.Links = append(result.Links, read.Links...)
+		if len(read.Text) > len(result.Text) {
+			result.Title, result.Text, result.Truncated = read.Title, read.Text, read.Truncated
+		}
+	}
+	return result
+}
+
+func documentResourceGateway(page *url.URL, mimeType string, body []byte, token string) http.Handler {
+	sameOrigin := func(candidate *url.URL) bool {
+		return documentWebURL(candidate) && candidate.Scheme == page.Scheme &&
+			strings.EqualFold(candidate.Host, page.Host)
+	}
+	client := *documentPageClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(token)) != 1 {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		resource, err := url.Parse(r.URL.Query().Get("url"))
+		if err != nil || !sameOrigin(resource) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		if resource.String() == page.String() {
+			w.Header().Set("Content-Type", mimeType)
+			_, _ = io.Copy(w, bytes.NewReader(body))
+			return
+		}
+		contentType, data, err := fetchDocumentResource(r.Context(), &client, resource)
+		if err != nil {
+			http.Error(w, "Resource unavailable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write(data)
+	})
+}
+
+func fetchDocumentResource(ctx context.Context, client *http.Client, resource *url.URL) (string, []byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, resource.String(), nil)
+	if err != nil {
+		return "", nil, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", nil, errors.New("resource did not return HTTP 200")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxDocumentPageBytes+1))
+	if len(data) > maxDocumentPageBytes {
+		return "", nil, errors.New("resource exceeds size limit")
+	}
+	return response.Header.Get("Content-Type"), data, err
+}
