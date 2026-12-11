@@ -330,7 +330,8 @@ func TestManufacturerCrawlerFiltersNoiseWithoutVerifyingDocuments(t *testing.T) 
 	}
 	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		if query.Get("q") != "AX-100 Acme datasheet" {
+		if search := query.Get("q"); search != "AX-100 Acme datasheet" &&
+			search != "AX-100 Acme (product OR manual OR downloads)" {
 			t.Errorf("unexpected query: %q", query.Get("q"))
 		}
 		results := links
@@ -369,7 +370,8 @@ func TestManufacturerCrawlerFiltersNoiseWithoutVerifyingDocuments(t *testing.T) 
 
 func TestManufacturerCrawlerFollowsRelevantLinksFromBrandWebsite(t *testing.T) {
 	const home = "https://acme.example/"
-	const product = "https://acme.example/instruments/81"
+	const product = "https://acme.example/instruments/AX-810-81.html"
+	const wrongProduct = "https://acme.example/instruments/AX-810-82.html"
 	const sitemapProduct = "https://acme.example/instruments/AX-811.html"
 	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var links []manufacturerLink
@@ -387,10 +389,12 @@ func TestManufacturerCrawlerFollowsRelevantLinksFromBrandWebsite(t *testing.T) {
 	t.Setenv("SEARXNG_URL", search.URL)
 	resolver := newManufacturerResolver(t.Context())
 	resolver.pages[home] = manufacturerPage{URL: home, Text: "Acme products", References: []manufacturerLink{
-		{URL: product, Title: "AX-810 power supply"},
+		{URL: wrongProduct},
+		{URL: product},
 		{URL: "https://other.example/copy", Title: "AX-810 power supply"},
 	}}
 	resolver.pages[product] = manufacturerPage{URL: product, Title: "AX-810", Text: "AX-810 power supply"}
+	resolver.pages[wrongProduct] = manufacturerPage{URL: wrongProduct, Title: "AX-810-82", Text: "AX-810-82 power supply"}
 	resolver.pages[sitemapProduct] = manufacturerPage{URL: sitemapProduct, Title: "AX-811", Text: "AX-811 power supply"}
 	sitemap, err := readManufacturerSitemap(strings.NewReader(`<urlset>
 		<url><loc>https://acme.example/instruments/AX-811.html</loc></url>

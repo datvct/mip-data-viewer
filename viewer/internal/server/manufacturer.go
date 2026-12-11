@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -119,7 +120,7 @@ func (identity manufacturerIdentity) lookupTerm() string {
 		model = identity.SKU
 	}
 	if model == "" {
-		return identity.Title
+		return normalizeManufacturerTerm(identity.Title)
 	}
 	for _, suffix := range []string{"(eol)", "(discontinued)", "(obsolete)", "(nrnd)"} {
 		if strings.HasSuffix(strings.ToLower(model), suffix) {
@@ -132,7 +133,14 @@ func (identity manufacturerIdentity) lookupTerm() string {
 		strings.EqualFold(strings.Join(words[:len(brand)], " "), strings.Join(brand, " ")) {
 		words = words[len(brand):]
 	}
-	return strings.Join(words, " ")
+	return normalizeManufacturerTerm(strings.Join(words, " "))
+}
+
+var manufacturerPlusSeries = regexp.MustCompile(`(?i)[ \t]*\+[ \t]*(series\b)`)
+var manufacturerPlusSigns = strings.NewReplacer("＋", "+", "⁺", "+")
+
+func normalizeManufacturerTerm(term string) string {
+	return manufacturerPlusSeries.ReplaceAllString(manufacturerPlusSigns.Replace(term), "+ $1")
 }
 
 func searchIdentifier(value string) string {
@@ -187,11 +195,41 @@ func (scan *manufacturerScan) lookupHandler(w http.ResponseWriter, r *http.Reque
 			fail(http.StatusBadRequest, "Hãy nhập link HTTP hoặc HTTPS của trang sản phẩm.")
 			return
 		}
+		repairedFile = raw != strings.TrimSpace(input.PageURL) && manufacturerDocumentKind(page) == "document"
+		if googleSearchLink(page) {
+			if page.Path == "/search" {
+				fail(http.StatusBadRequest, "Hãy dán link của một kết quả trên Google để đọc trang nguồn.")
+				return
+			}
+			page, parseErr = googleResultTarget(page)
+			if parseErr != nil {
+				fail(http.StatusBadRequest, "Link kết quả Google không chứa địa chỉ trang nguồn hợp lệ.")
+				return
+			}
+		}
 		page.Fragment = ""
 		pageURL = page.String()
-		repairedFile = raw != strings.TrimSpace(input.PageURL) && manufacturerDocumentKind(page) == "document"
 	}
 	scan.respondToLookup(w, r, item, identity, query, pageURL, repairedFile, revision.UnixNano(), started)
+}
+
+func googleSearchLink(address *url.URL) bool {
+	switch registeredManufacturerDomain(address.String()) {
+	case "google.com", "google.com.vn":
+		return address.Path == "/url" || address.Path == "/search" || address.Path == "/goto"
+	default:
+		return false
+	}
+}
+
+func googleResultTarget(address *url.URL) (*url.URL, error) {
+	params := address.Query()
+	for _, key := range []string{"url", "q"} {
+		if target, err := url.Parse(params.Get(key)); err == nil && manufacturerCrawlURL(target) && !googleSearchLink(target) {
+			return target, nil
+		}
+	}
+	return nil, errors.New("missing Google result URL")
 }
 
 func (scan *manufacturerScan) respondToLookup(w http.ResponseWriter, r *http.Request, item source.M,
@@ -239,10 +277,18 @@ func (scan *manufacturerScan) respondToLookup(w http.ResponseWriter, r *http.Req
 			result.References = manufacturerReferencesForResult(result)
 		}
 	}
+	for i := range result.pages {
+		page := &result.pages[i]
+		if preview := []rune(page.previewText); len(preview) > 0 {
+			page.Text = string(preview[:min(len(preview), maxManufacturerText)])
+			page.Truncated = len(preview) > maxManufacturerText
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"sources": result.Sources, "documents": documents,
 		"pages": result.pages, "query": query, "page_url": pageURL, "warning": warning,
-		"state": result.State, "issue": result.Issue, "manufacturer_references": result.References,
+		"search_provider": result.SearchProvider,
+		"state":           result.State, "issue": result.Issue, "manufacturer_references": result.References,
 		"lookup_state": lookupState, "lookup_issue": lookupIssue,
 		"saved": result.hasSources() && warning == "",
 	})

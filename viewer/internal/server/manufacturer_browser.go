@@ -23,12 +23,41 @@ const maxDocumentPageBytes = 2 << 20
 
 var manufacturerBrowserSlots = make(chan struct{}, 2)
 
-func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, body []byte) manufacturerPage {
-	const script = "manufacturer-browser/render.mjs"
-	if _, err := os.Stat(script); err != nil {
-		return manufacturerPage{}
+const manufacturerReaderPython = "manufacturer-browser/.venv/bin/python"
+const manufacturerReaderScript = "manufacturer-browser/reader.py"
+
+func manufacturerReaderInstalled() bool {
+	_, err := os.Stat(manufacturerReaderPython)
+	return err == nil
+}
+
+func extractManufacturerPreview(ctx context.Context, html []byte, modelCells []string) string {
+	if !manufacturerReaderInstalled() {
+		return ""
 	}
-	if _, err := os.Stat("manufacturer-browser/node_modules/playwright/package.json"); err != nil {
+	work, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(work, manufacturerReaderPython, manufacturerReaderScript, "text")
+	cmd.Stdin = bytes.NewReader(html)
+	output, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(output, &text) != nil {
+		return ""
+	}
+	// The general extractor can omit specification tables on some product pages.
+	for _, model := range modelCells {
+		if !strings.Contains(text, model) {
+			return ""
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, body []byte) manufacturerPage {
+	if !manufacturerReaderInstalled() {
 		return manufacturerPage{}
 	}
 	select {
@@ -38,7 +67,7 @@ func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, bod
 		return manufacturerPage{}
 	}
 
-	renderCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
+	renderCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -57,7 +86,8 @@ func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, bod
 		return manufacturerPage{}
 	}
 	defer os.RemoveAll(temporaryDir)
-	cmd := exec.CommandContext(renderCtx, "node", script, page.String(), "http://"+listener.Addr().String(), token)
+	cmd := exec.CommandContext(renderCtx, manufacturerReaderPython, manufacturerReaderScript,
+		"render", page.String(), "http://"+listener.Addr().String(), token)
 	cmd.Env = append(cmd.Environ(), "TMPDIR="+temporaryDir, "TEMP="+temporaryDir, "TMP="+temporaryDir)
 	cmd.Cancel = func() error {
 		if err := cmd.Process.Signal(syscall.SIGTERM); err == nil || errors.Is(err, os.ErrProcessDone) {
@@ -79,15 +109,20 @@ func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, bod
 		return manufacturerPage{}
 	}
 	result := manufacturerPage{}
+	bestSnapshot := ""
 	for _, snapshot := range snapshots {
 		read := readManufacturerPage([]byte(snapshot), page)
 		result.Links = append(result.Links, read.Links...)
 		result.ModelCells = append(result.ModelCells, read.ModelCells...)
 		result.References = append(result.References, read.References...)
-		if len(read.Text) > len(result.Text) {
+		if len(read.Text) >= len(result.Text) {
+			bestSnapshot = snapshot
 			result.Title, result.Text, result.Truncated = read.Title, read.Text, read.Truncated
 			result.Heading, result.Publisher = read.Heading, read.Publisher
 		}
+	}
+	if bestSnapshot != "" {
+		result.previewText = extractManufacturerPreview(ctx, []byte(bestSnapshot), result.ModelCells)
 	}
 	return result
 }

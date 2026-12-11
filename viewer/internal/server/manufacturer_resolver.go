@@ -20,8 +20,11 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+const manufacturerSearchConcurrency = 3
+
 type manufacturerResolver struct {
 	ctx            context.Context
+	batch          bool
 	searchSlot     chan struct{}
 	pageSlot       chan struct{}
 	pdfSlot        chan struct{}
@@ -38,6 +41,7 @@ type manufacturerResolver struct {
 	sitemaps       map[string][]manufacturerLink
 	savedSites     func(context.Context, string, string, string) []manufacturerLink
 	publisherIndex func(context.Context, string, string) []publisherSearchHit
+	webSearches    []manufacturerWebSearch
 }
 
 type manufacturerSearchHits struct {
@@ -47,7 +51,7 @@ type manufacturerSearchHits struct {
 
 func newManufacturerResolver(ctx context.Context) *manufacturerResolver {
 	return &manufacturerResolver{
-		ctx: ctx, searchSlot: make(chan struct{}, 3), pageSlot: make(chan struct{}, 10), pdfSlot: make(chan struct{}, 3),
+		ctx: ctx, searchSlot: make(chan struct{}, manufacturerSearchConcurrency), pageSlot: make(chan struct{}, 10), pdfSlot: make(chan struct{}, 3),
 		pages:    make(map[string]manufacturerPage),
 		verified: make(map[string]manufacturerScanResult), documents: make(map[string]string),
 		searchHits: make(map[string]manufacturerSearchHits),
@@ -94,17 +98,23 @@ var manufacturerVariant = regexp.MustCompile(`(?i)\b[a-z0-9]+(?:[-._/][a-z0-9]+)
 var manufacturerDescriptiveRange = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*[-~–]\s*\d+(?:\.\d+)?\s*(?:ghz|mhz|khz|hz)\b`)
 var manufacturerAttachmentSeries = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])([a-z]{1,12}[-_]?[0-9]{2,8}[a-z]?)[ _-]+series\b`)
 var manufacturerDetachedSuffix = regexp.MustCompile(`(?i)^[ \t]+(?:\([a-z0-9]{1,4}\)|(?:series|family)\b)`)
+var manufacturerPlusSuffix = regexp.MustCompile(`(?i)^(?:[ \t]*\+|[ \t]+plus\b)`)
 var manufacturerRelatedHeading = regexp.MustCompile(`(?i)related products?|similar products?|accessories|replacement for|compatible with|product comparison|sản phẩm liên quan|sản phẩm tương tự|phụ kiện tương thích|verwandte produkte`)
 var manufacturerRelatedSection = regexp.MustCompile(`(?i)^\s*(?:related products?|similar products?|compatible products?|sản phẩm liên quan|sản phẩm tương tự|verwandte produkte)\s*[:：]?\s*$`)
 
-const manufacturerModelSeparators = "-._/‐‑‒–—−"
+const manufacturerModelSeparators = "-._/+‐‑‒–—−"
 
 func manufacturerExactCode(text, code string) bool {
 	return manufacturerCodeMatcher(code)(text)
 }
 
 func manufacturerCodeMatcher(code string) func(string) bool {
-	model := searchIdentifier(code)
+	model := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '+' {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, manufacturerPlusSigns.Replace(code))
 	if len(model) < 3 || len(model) > 64 {
 		return func(string) bool { return false }
 	}
@@ -114,10 +124,15 @@ func manufacturerCodeMatcher(code string) func(string) bool {
 	}
 	pieces := make([]string, 0, len(model))
 	for _, char := range model {
-		pieces = append(pieces, regexp.QuoteMeta(string(char)))
+		if char == '+' {
+			pieces = append(pieces, `(?:\+|plus)`)
+		} else {
+			pieces = append(pieces, regexp.QuoteMeta(string(char)))
+		}
 	}
 	pattern := regexp.MustCompile(`(?i)` + strings.Join(pieces, `[-_.()/‐‑‒–—− \t]{0,3}`))
 	return func(text string) bool {
+		text = manufacturerPlusSigns.Replace(text)
 		for _, match := range pattern.FindAllStringIndex(text, -1) {
 			before := strings.TrimRight(text[:match[0]], "(")
 			last, width := utf8.DecodeLastRuneInString(before)
@@ -130,7 +145,7 @@ func manufacturerCodeMatcher(code string) func(string) bool {
 				first, _ = utf8.DecodeRuneInString(after[width:])
 			}
 			if !unicode.IsLetter(last) && !unicode.IsDigit(last) && !unicode.IsLetter(first) && !unicode.IsDigit(first) &&
-				!manufacturerDetachedSuffix.MatchString(after) {
+				!manufacturerDetachedSuffix.MatchString(after) && !manufacturerPlusSuffix.MatchString(after) {
 				return true
 			}
 		}
@@ -655,6 +670,16 @@ func (resolver *manufacturerResolver) search(ctx context.Context, query, engines
 	}
 	query = strings.Join(strings.Fields(query), " ")
 	key := endpoint.String() + "\x00" + engines + "\x00" + language + "\x00" + strings.ToLower(query)
+	return resolver.cachedSearch(ctx, key, 5*time.Second, func(attempt context.Context) ([]manufacturerLink, error) {
+		return searchManufacturerWithParams(attempt, endpoint.JoinPath("search"), url.Values{
+			"q": {query}, "format": {"json"}, "engines": {engines}, "language": {language},
+		})
+	})
+}
+
+func (resolver *manufacturerResolver) cachedSearch(ctx context.Context, key string, timeout time.Duration,
+	fetch func(context.Context) ([]manufacturerLink, error),
+) ([]manufacturerLink, error) {
 	outcome := resolver.searches.DoChan(key, func() (any, error) {
 		resolver.mu.Lock()
 		cached, exists := resolver.searchHits[key]
@@ -668,11 +693,14 @@ func (resolver *manufacturerResolver) search(ctx context.Context, query, engines
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		attempt, cancel := context.WithTimeout(resolver.ctx, 5*time.Second)
+		attempt, cancel := context.WithTimeout(resolver.ctx, timeout)
 		defer cancel()
-		links, err := searchManufacturerWithParams(attempt, endpoint.JoinPath("search"), url.Values{
-			"q": {query}, "format": {"json"}, "engines": {engines}, "language": {language},
-		})
+		if deadline, ok := ctx.Deadline(); ok {
+			bounded, release := context.WithDeadline(attempt, deadline)
+			defer release()
+			attempt = bounded
+		}
+		links, err := fetch(attempt)
 		if err != nil || len(links) == 0 {
 			return links, err
 		}
@@ -729,13 +757,13 @@ func (resolver *manufacturerResolver) readPage(ctx context.Context, raw string, 
 		case <-ctx.Done():
 			return manufacturerPage{}, nil
 		}
-		budget := 3500 * time.Millisecond
+		budget := 10 * time.Second
 		if dynamic {
-			budget = 12 * time.Second
+			budget = 18 * time.Second
 		}
 		work, release := context.WithTimeout(resolver.ctx, budget)
 		defer release()
-		page := fetchManufacturerPageWithMode(work, manufacturerLink{URL: raw}, "", dynamic)
+		page := fetchManufacturerPageWithMode(work, manufacturerLink{URL: raw}, dynamic)
 		if (page.URL != "" && page.Text != "") || len(page.Links) > 0 {
 			resolver.mu.Lock()
 			if len(resolver.pages) >= 64 {

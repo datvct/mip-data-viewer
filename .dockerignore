@@ -8,3 +8,4 @@ viewer/crawl-viewer
 .env
 
 **/node_modules
+**/.venv

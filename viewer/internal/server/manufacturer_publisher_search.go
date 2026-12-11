@@ -26,6 +26,7 @@ func (scan *manufacturerScan) newCrawlResolver(ctx context.Context) *manufacture
 	resolver := newManufacturerResolver(ctx)
 	resolver.savedSites = scan.savedManufacturerSites
 	resolver.publisherIndex = queryPublisherIndex
+	resolver.webSearches = configuredManufacturerWebSearches()
 	return resolver
 }
 

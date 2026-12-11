@@ -15,7 +15,9 @@ import (
 )
 
 var errManufacturerSearchUnrelated = errors.New("Công cụ tìm kiếm trả về các liên kết lạc đề. Cần thử lại.")
+var errManufacturerPageUnread = errors.New("Đã tìm thấy liên kết có thể liên quan, nhưng chưa đọc được trang khớp mã thiết bị.")
 var unavailableManufacturerHeading = regexp.MustCompile(`(?i)^\s*(?:(?:error\s+)?(?:403|404|410)\b|page not found\b|access denied\b|just a moment\b|verify (?:that )?you are human\b|không tìm thấy trang\b)`)
+var publisherProductIDSuffix = regexp.MustCompile(`-\d+$`)
 
 func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, retry bool) manufacturerScanResult {
 	identity := manufacturerIdentityFor(item)
@@ -35,7 +37,7 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 	}
 	var err error
 	if len(result.Sources) == 0 {
-		search, cancel := context.WithTimeout(ctx, 24*time.Second)
+		search, cancel := context.WithTimeout(ctx, 36*time.Second)
 		site, _ := item["site"].(string)
 		err = resolver.searchCrawlPages(search, &result, identity, site, original, series, attachments, relevant, retry)
 		cancel()
@@ -65,7 +67,8 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 	}
 	if err != nil {
 		result.State, result.Issue = "retry", err.Error()
-		result.providerUnavailable = ctx.Err() == nil && !errors.Is(err, errManufacturerSearchUnrelated)
+		result.providerUnavailable = ctx.Err() == nil &&
+			!errors.Is(err, errManufacturerSearchUnrelated) && !errors.Is(err, errManufacturerPageUnread)
 	}
 	if len(result.Documents) > 0 {
 		result.State, result.providerUnavailable = "attached", false
@@ -116,47 +119,101 @@ func (resolver *manufacturerResolver) preferReplacementDatasheet(ctx context.Con
 func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, result *manufacturerScanResult, identity manufacturerIdentity, site, original, series string,
 	attachments []manufacturerLink,
 	relevant func(manufacturerLink) bool, retry bool) error {
-	type attempt struct{ query, engines, language string }
+	type attempt struct {
+		query, engines, language string
+		provider                 manufacturerWebSearch
+		supplement               bool
+	}
 	query := result.Query
-	attempts := []attempt{
-		{query, "google,bing,duckduckgo", "all"},
-		{query, "google,bing,duckduckgo", "en-US"},
-		{strings.TrimSuffix(query, " datasheet") + " product", "google,bing,duckduckgo", "all"},
-		{query, "bing,brave,mojeek,qwant", "all"},
+	subject := strings.TrimSuffix(query, " datasheet")
+	var attempts []attempt
+	if resolver.batch {
+		attempts = append(attempts,
+			attempt{query: query, engines: "bing", language: "all"},
+			attempt{query: subject + " product", engines: "bing", language: "all"},
+		)
 	}
+	for _, provider := range resolver.webSearches {
+		attempts = append(attempts, attempt{query: query, provider: provider})
+	}
+	attempts = append(attempts,
+		attempt{query: query, engines: "google,bing,duckduckgo", language: "all"},
+		attempt{query: query, engines: "google,bing,duckduckgo", language: "en-US"},
+		attempt{query: subject + " product", engines: "google,bing,duckduckgo", language: "all"},
+		attempt{query: query, engines: "bing,brave,mojeek,qwant", language: "all"},
+	)
 	if retry && series != "" && !strings.EqualFold(series, identity.lookupTerm()) {
-		attempts = append(attempts, attempt{series + " " + identity.Brand + " product series", "google,bing,duckduckgo", "all"})
+		attempts = append(attempts, attempt{query: series + " " + identity.Brand + " product series", engines: "google,bing,duckduckgo", language: "all"})
 	}
-	var lastError error
+	var lastError, providerErrors error
 	official := manufacturerAttachmentSites(attachments, identity.Brand, original)
 	attached := make(map[string]bool, len(attachments))
 	for _, link := range attachments {
 		attached[manufacturerLinkKey(link.URL)] = true
 	}
 	originalDomain := registeredManufacturerDomain(original)
+	productCode := identity.lookupTerm()
+	if strings.HasSuffix(strings.ToLower(productCode), " series") {
+		productCode = strings.TrimSpace(productCode[:len(productCode)-len(" series")])
+	}
+	exactProduct := manufacturerCodeMatcher(productCode)
+	exactSeries := manufacturerCodeMatcher(productCode + " Series")
 	checked := make(map[string]bool)
 	var responded bool
 	var unrelated bool
-	search, cancel := context.WithTimeout(ctx, 12*time.Second)
+	var foundPageCandidate bool
+	search, cancel := context.WithTimeout(ctx, 21*time.Second)
 	defer cancel()
-	for _, attempt := range attempts {
+	for i := 0; i < len(attempts); i++ {
 		if search.Err() != nil {
 			break
 		}
-		links, err := resolver.search(search, attempt.query, attempt.engines, attempt.language)
-		if err != nil {
+		attempt := attempts[i]
+		var links []manufacturerLink
+		var err error
+		if attempt.provider.search != nil {
+			links, err = resolver.cachedSearch(search, attempt.provider.name+"\x00"+strings.ToLower(attempt.query),
+				attempt.provider.timeout,
+				func(ctx context.Context) ([]manufacturerLink, error) {
+					return attempt.provider.search(ctx, attempt.query)
+				})
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = errors.New("Đã hết thời gian chờ kết quả tìm kiếm.")
+			}
+			if err != nil {
+				providerErrors = errors.Join(providerErrors, err)
+			}
+		} else {
+			links, err = resolver.search(search, attempt.query, attempt.engines, attempt.language)
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = manufacturerSearchTimeout("SearXNG")
+			}
 			lastError = err
+		}
+		if err != nil {
+			if attempt.supplement {
+				return nil
+			}
 			continue
 		}
 		responded = true
 		var matches []manufacturerLink
+		var publisherMatches []manufacturerLink
 		for _, link := range links {
 			key := manufacturerLinkKey(link.URL)
 			if attached[key] || checked[key] ||
 				(originalDomain != "" && registeredManufacturerDomain(link.URL) == originalDomain) {
 				continue
 			}
+			if (attempt.provider.search != nil || attempt.engines == "bing") && manufacturerDomainRank(link.URL, identity.Brand, original) > 0 &&
+				manufacturerPageCandidate(link) {
+				address, _ := url.Parse(link.URL)
+				if strings.Trim(address.Path, "/") != "" {
+					publisherMatches = append(publisherMatches, link)
+				}
+			}
 			if relevant(link) {
+				foundPageCandidate = foundPageCandidate || manufacturerPageCandidate(link)
 				checked[key] = true
 				matches = append(matches, link)
 			} else {
@@ -166,17 +223,44 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 				}
 			}
 		}
+		if len(publisherMatches) > 0 {
+			resolver.crawlMatchingLinks(search, result, publisherMatches, relevant, func(_ context.Context, page *manufacturerPage) bool {
+				if manufacturerDomainRank(page.URL, identity.Brand, original) == 0 {
+					return false
+				}
+				heading := page.Title + " " + page.Heading
+				return manufacturerPageEvidence(*page, productCode) != "" || exactProduct(page.Text) ||
+					exactSeries(heading) || exactSeries(page.Text)
+			})
+		}
 		if len(matches) != 0 {
+			opened := make(map[string]bool, len(result.Sources))
+			for _, source := range result.Sources {
+				opened[manufacturerLinkKey(source.URL)] = true
+			}
+			matches = slices.DeleteFunc(matches, func(link manufacturerLink) bool {
+				return opened[manufacturerLinkKey(link.URL)]
+			})
 			slices.SortStableFunc(matches, func(a, b manufacturerLink) int {
 				return manufacturerDomainRank(b.URL, identity.Brand, original) - manufacturerDomainRank(a.URL, identity.Brand, original)
 			})
 			resolver.crawlLinks(search, result, matches, relevant)
-			if len(result.Sources) > 0 {
+		}
+		if len(result.Sources) > 0 {
+			if attempt.supplement {
 				return nil
 			}
+			result.SearchProvider = attempt.provider.name
+			attempt.query = subject + " (product OR manual OR downloads)"
+			attempt.supplement = true
+			attempt.provider.timeout = min(attempt.provider.timeout, 4*time.Second)
+			attempts = append(attempts[:i+1], attempt)
 		}
 	}
 	cancel()
+	if len(result.Sources) > 0 {
+		return nil
+	}
 	if page, evidence := resolver.findKnownPage(identity.Brand, original, identity.lookupTerm()); evidence != "" {
 		resolver.crawlLinks(ctx, result, []manufacturerLink{{URL: page.URL, Title: page.Title}}, relevant)
 		if len(result.Sources) > 0 {
@@ -187,6 +271,22 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 	if resolver.savedSites != nil {
 		saved := resolver.savedSites(ctx, site, identity.Brand, original)
 		official = mergeManufacturerLinks(official, saved)
+	}
+	if len(official) == 0 && strings.TrimSpace(identity.Brand) != "" {
+		engines := "google,bing,duckduckgo"
+		if resolver.batch {
+			engines = "bing"
+		}
+		candidates, _ := resolver.search(ctx, identity.Brand+" official website", engines, "all")
+		official = manufacturerAttachmentSites(candidates, identity.Brand, original)
+	}
+	newSource := func(link manufacturerLink) bool {
+		return !attached[manufacturerLinkKey(link.URL)] && relevant(link)
+	}
+	refs := resolver.findManufacturerSiteLinks(ctx, identity, original, series, official, newSource)
+	resolver.crawlLinks(ctx, result, refs, relevant)
+	if len(result.Sources) > 0 {
+		return nil
 	}
 	indexed := resolver.searchPublisherIndexes(ctx, identity, original, official)
 	code := manufacturerProductCode(identity)
@@ -216,21 +316,16 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 	if len(result.Sources) > 0 {
 		return nil
 	}
-	newSource := func(link manufacturerLink) bool {
-		return !attached[manufacturerLinkKey(link.URL)] && relevant(link)
-	}
-	refs := resolver.findManufacturerSiteLinks(ctx, identity, original, series, official, newSource)
-	resolver.crawlLinks(ctx, result, refs, relevant)
-	if len(result.Sources) > 0 {
-		return nil
+	if foundPageCandidate || len(indexed) > 0 || slices.ContainsFunc(refs, manufacturerPageCandidate) {
+		return errors.Join(errManufacturerPageUnread, providerErrors)
 	}
 	if unrelated && len(result.Documents) == 0 {
-		return errManufacturerSearchUnrelated
+		return errors.Join(errManufacturerSearchUnrelated, providerErrors)
 	}
 	if responded {
-		return nil
+		return providerErrors
 	}
-	return lastError
+	return errors.Join(providerErrors, lastError)
 }
 
 func (resolver *manufacturerResolver) findManufacturerSiteLinks(ctx context.Context, identity manufacturerIdentity, original, series string,
@@ -238,25 +333,18 @@ func (resolver *manufacturerResolver) findManufacturerSiteLinks(ctx context.Cont
 	if strings.TrimSpace(identity.Brand) == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	resolver.mu.Lock()
 	for _, address := range resolver.knownPages[manufacturerPageScope(identity.Brand, original)] {
 		official = append(official, manufacturerLink{URL: address})
 	}
 	resolver.mu.Unlock()
-	if len(official) == 0 {
-		candidates, _ := resolver.search(ctx, identity.Brand+" official website", "google,bing,duckduckgo", "all")
-		for _, link := range candidates {
-			if manufacturerDomainRank(link.URL, identity.Brand, original) > 0 {
-				official = append(official, link)
-			}
-		}
-	}
 	official = mergeManufacturerLinks(nil, official)
 	pages := collectManufacturerPages(official, func(link manufacturerLink) manufacturerPage {
 		return resolver.readPage(ctx, link.URL, false)
 	})
+	modelMatches := manufacturerCodeMatcher(identity.lookupTerm())
 	var matches []manufacturerLink
 	for _, page := range pages.Pages {
 		if !manufacturerOfficialPage(page, identity.Brand, original) {
@@ -266,7 +354,12 @@ func (resolver *manufacturerResolver) findManufacturerSiteLinks(ctx context.Cont
 			matches = append(matches, manufacturerLink{URL: page.URL, Title: page.Title})
 		}
 		for _, link := range page.References {
-			if registeredManufacturerDomain(link.URL) == registeredManufacturerDomain(page.URL) && relevant(link) {
+			if registeredManufacturerDomain(link.URL) != registeredManufacturerDomain(page.URL) {
+				continue
+			}
+			// Publisher CMS URLs can append an internal numeric ID. This only
+			// queues the page; its content must still match the product.
+			if relevant(link) || publisherProductPathMatches(link, modelMatches) {
 				matches = append(matches, link)
 			}
 		}
@@ -299,6 +392,17 @@ func (resolver *manufacturerResolver) findManufacturerSiteLinks(ctx context.Cont
 	return mergeManufacturerLinks(nil, matches)
 }
 
+func publisherProductPathMatches(link manufacturerLink, matches func(string) bool) bool {
+	address, err := url.Parse(link.URL)
+	if err != nil || !manufacturerPageCandidate(link) {
+		return false
+	}
+	name := path.Base(address.Path)
+	name = strings.TrimSuffix(name, path.Ext(name))
+	product := publisherProductIDSuffix.ReplaceAllString(name, "")
+	return product != name && matches(product)
+}
+
 func manufacturerPageCandidate(link manufacturerLink) bool {
 	address, err := url.Parse(link.URL)
 	return err == nil && manufacturerCrawlURL(address) && manufacturerDocumentKind(address) == ""
@@ -312,6 +416,7 @@ func manufacturerSearchRelevance(identity manufacturerIdentity, original, series
 	modelKey := searchIdentifier(model)
 	brandKey := searchIdentifier(identity.Brand)
 	matchesModel := manufacturerCodeMatcher(model)
+	matchesSeries := manufacturerCodeMatcher(model + " Series")
 	matchesBrand := manufacturerCodeMatcher(identity.Brand)
 	stem, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(model)), "-")
 	return func(link manufacturerLink) bool {
@@ -329,6 +434,10 @@ func manufacturerSearchRelevance(identity manufacturerIdentity, original, series
 			manufacturerDomainRank(link.URL, identity.Brand, original) > 0)
 		if !brandMentioned {
 			return false
+		}
+		if manufacturerDomainRank(link.URL, identity.Brand, original) > 0 &&
+			(matchesSeries(link.Title) || matchesSeries(addressPath)) {
+			return true
 		}
 		if matchesModel(link.Content) && (brandInLink ||
 			manufacturerDomainRank(link.URL, identity.Brand, original) > 0 || manufacturerDocumentKind(address) != "" || documentURLHint(address)) {
@@ -422,6 +531,14 @@ func manufacturerAttachmentSites(links []manufacturerLink, brand, original strin
 			continue
 		}
 		address, _ := url.Parse(link.URL)
+		label, _, _ := strings.Cut(strings.ToLower(address.Hostname()), ".")
+		switch label {
+		case "api", "assets", "cdn", "download", "downloads", "files", "static":
+			if domain := registeredManufacturerDomain(link.URL); domain != address.Hostname() {
+				root := (&url.URL{Scheme: address.Scheme, Host: domain, Path: "/"}).String()
+				sites = append(sites, manufacturerLink{URL: root, Title: brand})
+			}
+		}
 		root := (&url.URL{Scheme: address.Scheme, Host: address.Host, Path: "/"}).String()
 		sites = append(sites, manufacturerLink{URL: root, Title: brand})
 	}
@@ -475,7 +592,7 @@ func (resolver *manufacturerResolver) crawlMatchingLinks(ctx context.Context, re
 ) {
 	manual := relevant == nil
 	origin := "web"
-	if manual || accept != nil {
+	if manual {
 		origin = "manual"
 	}
 	var pages []manufacturerLink
@@ -493,22 +610,41 @@ func (resolver *manufacturerResolver) crawlMatchingLinks(ctx context.Context, re
 			pages = append(pages, link)
 		}
 	}
-	pageBudget := 4 * time.Second
-	if manual {
-		pageBudget = 8 * time.Second
+	pageBudget := 10 * time.Second
+	if manual || accept != nil {
+		pageBudget = 18 * time.Second
 	}
 	preview, cancel := context.WithTimeout(ctx, pageBudget)
 	defer cancel()
 	read := func(page manufacturerLink) manufacturerPage {
 		found := resolver.readPage(preview, page.URL, manual)
-		if unavailableManufacturerHeading.MatchString(found.Title) || unavailableManufacturerHeading.MatchString(found.Heading) {
+		usable := func(candidate *manufacturerPage) bool {
+			return !unavailableManufacturerHeading.MatchString(candidate.Title) &&
+				!unavailableManufacturerHeading.MatchString(candidate.Heading) &&
+				(accept == nil || accept(preview, candidate))
+		}
+		accepted := usable(&found)
+		needsDocuments := accepted && found.documentControls && len(found.Links) == 0
+		publisher := accept != nil && manufacturerDomainRank(page.URL, result.Brand, result.URL) > 0
+		if !manual && (needsDocuments || (!accepted && publisher)) {
+			rendered := resolver.readPage(preview, page.URL, true)
+			if rendered.URL != "" && usable(&rendered) {
+				found, accepted = rendered, true
+			}
+		}
+		if !accepted {
 			return manufacturerPage{}
 		}
-		if accept != nil && !accept(preview, &found) {
-			return manufacturerPage{}
+		if text := []rune(found.Text); len(text) > maxManufacturerText {
+			found.Text, found.Truncated = string(text[:maxManufacturerText]), true
 		}
 		if !manual {
 			if domain := registeredManufacturerDomain(result.URL); domain != "" && domain == registeredManufacturerDomain(found.URL) {
+				return manufacturerPage{}
+			}
+			if modelMatches := manufacturerCodeMatcher(result.Model); publisherProductPathMatches(page, modelMatches) &&
+				!relevant(page) && !modelMatches(found.Title+" "+found.Heading+" "+found.Text) &&
+				manufacturerPageEvidence(found, result.Model) == "" {
 				return manufacturerPage{}
 			}
 			if accept == nil && found.URL != "" && !relevant(manufacturerLink{URL: found.URL, Title: found.Title + " " + found.Heading, Content: found.Text}) &&
@@ -523,20 +659,26 @@ func (resolver *manufacturerResolver) crawlMatchingLinks(ctx context.Context, re
 		}
 		return found
 	}
+	seenPages := make(map[string]bool, len(result.pages))
+	for _, page := range result.pages {
+		seenPages[manufacturerLinkKey(page.URL)] = true
+	}
 	for len(pages) > 0 && preview.Err() == nil {
 		n := min(4, len(pages))
 		research := collectManufacturerPages(pages[:n], read)
 		pages = pages[n:]
-		result.pages = append(result.pages, research.Pages...)
 		for _, page := range research.Pages {
+			key := manufacturerLinkKey(page.URL)
+			if seenPages[key] {
+				continue
+			}
+			seenPages[key] = true
+			result.pages = append(result.pages, page)
 			result.Sources = append(result.Sources, manufacturerLink{URL: page.URL, Title: page.Title, Origin: origin})
 		}
 		for _, document := range research.Documents {
 			document.Origin = origin
 			result.Documents = append(result.Documents, document)
-		}
-		if len(research.Pages) > 0 {
-			break
 		}
 	}
 	result.Documents = mergeManufacturerLinks(nil, result.Documents)

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,10 @@ import (
 )
 
 const maxManufacturerText = 12000
+
+var manufacturerDocumentControlLabel = regexp.MustCompile(
+	`(?i)data[ -]?sheet|download|documents?|resources?|technical files?|specifications?|tài liệu|tải xuống|thông số`,
+)
 
 func readManufacturerPage(body []byte, base *url.URL) manufacturerPage {
 	root, err := html.Parse(bytes.NewReader(body))
@@ -21,6 +26,11 @@ func readManufacturerPage(body []byte, base *url.URL) manufacturerPage {
 	for node := range root.Descendants() {
 		if node.Type != html.ElementNode {
 			continue
+		}
+		if !result.documentControls && (node.Data == "summary" ||
+			manufacturerHTMLAttribute(node, "role") == "tab" ||
+			(node.Data == "button" && manufacturerHTMLAttribute(node, "aria-controls") != "")) {
+			result.documentControls = manufacturerDocumentControlLabel.MatchString(manufacturerHTMLText(node))
 		}
 		if strings.Contains(strings.ToLower(manufacturerHTMLAttribute(node, "class")), "copyright") {
 			pageText := manufacturerHTMLText(node)

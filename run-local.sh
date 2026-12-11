@@ -40,6 +40,20 @@ prepare_processor() {
   export IMAGE_PROCESSOR_PORT=$IMAGE_PORT
 }
 
+prepare_manufacturer_reader() {
+  reader_dir="$VIEWER_DIR/manufacturer-browser"
+  reader_env="$reader_dir/.venv"
+  if [ ! -x "$reader_env/bin/python" ]; then
+    "$PYTHON" -m venv "$reader_env"
+  fi
+  if ! cmp -s "$reader_dir/requirements.txt" "$reader_env/installed-requirements.txt"; then
+    echo "Đang cài Trafilatura và Crawl4AI để đọc trang nguồn hãng."
+    PIP_DISABLE_PIP_VERSION_CHECK=1 "$reader_env/bin/python" -m pip install -q -r "$reader_dir/requirements.txt"
+    cp "$reader_dir/requirements.txt" "$reader_env/installed-requirements.txt"
+  fi
+  "$reader_env/bin/python" -m playwright install --no-shell chromium
+}
+
 if [ "${1:-}" = --processor-only ]; then
   prepare_processor
   echo "Dịch vụ xử lý ảnh trên cổng $IMAGE_PORT. Nhấn Ctrl+C để dừng."
@@ -54,6 +68,7 @@ if [ ! -f "$DATA_DIR/groups.json" ]; then
 fi
 
 command -v curl >/dev/null 2>&1 || { echo "Cần curl để kiểm tra dịch vụ xử lý ảnh." >&2; exit 1; }
+prepare_manufacturer_reader
 prepare_processor
 export IMAGE_PROCESSOR_URL="http://127.0.0.1:$IMAGE_PORT"
 if curl -sS --max-time 1 "$IMAGE_PROCESSOR_URL/health" >/dev/null 2>&1; then

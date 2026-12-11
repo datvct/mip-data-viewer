@@ -15,7 +15,7 @@ import (
 	"crawlviewer/internal/source"
 )
 
-const manufacturerScanWorkers = 8
+const manufacturerScanWorkers = manufacturerSearchConcurrency
 
 type manufacturerScan struct {
 	db         *sql.DB
@@ -56,6 +56,7 @@ type manufacturerScanResult struct {
 	Brand               string             `json:"brand,omitempty"`
 	Model               string             `json:"model,omitempty"`
 	Query               string             `json:"query,omitempty"`
+	SearchProvider      string             `json:"search_provider,omitempty"`
 	CollectionVersion   int                `json:"collection_version,omitempty"`
 	Image               string             `json:"image,omitempty"`
 	State               string             `json:"state"`
@@ -241,7 +242,9 @@ func (scan *manufacturerScan) scanProducts(ctx context.Context, db *sql.DB, job 
 	if resolve == nil {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		resolve = scan.newCrawlResolver(ctx).crawl
+		resolver := scan.newCrawlResolver(ctx)
+		resolver.batch = true
+		resolve = resolver.crawl
 	}
 	return scan.scanFastProducts(ctx, db, job, resolve)
 }

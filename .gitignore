@@ -18,3 +18,4 @@ __pycache__/
 .env
 
 viewer/manufacturer-browser/node_modules/
+viewer/manufacturer-browser/.venv/

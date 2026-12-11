@@ -2,7 +2,7 @@ import { view } from "../core/dom.js";
 import { api, send } from "../core/http.js";
 import { esc, fmt } from "../core/format.js";
 import { toHash } from "../core/router.js";
-import { openItem } from "../components/product-drawer.js";
+import { manufacturerSearchProviders, openItem } from "../components/product-drawer.js";
 import { img } from "../components/product-presentation.js";
 
 const endpoint = "/api/manufacturer/batch";
@@ -25,7 +25,8 @@ function resultRow(item) {
   const collected = item.state === "collected" || item.state === "verified";
   const found = collected && pageCount > 0;
   const status = resultStates[found ? "found" : collected ? "documents" : item.state] || resultStates.retry;
-  const counts = found ? `${fmt(pageCount)} trang · ${fmt(documentCount)} tài liệu`
+  const provider = manufacturerSearchProviders[item.search_provider];
+  const counts = found ? `${fmt(pageCount)} trang · ${fmt(documentCount)} tài liệu${provider ? ` · ${provider}` : ""}`
     : documentCount ? `${fmt(documentCount)} tài liệu` : "";
   return `<li class="scan-result">
     <div class="scan-result-image">${img(item.image)}</div>

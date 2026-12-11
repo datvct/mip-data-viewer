@@ -48,9 +48,12 @@ func documentWebURL(u *url.URL) bool {
 }
 
 var documentPageClient = &http.Client{
-	Timeout: 5 * time.Second,
-	Transport: &http.Transport{
-		DialContext: (&net.Dialer{Timeout: 3 * time.Second, Control: publicOnly}).DialContext,
+	Timeout: 10 * time.Second,
+	Transport: &manufacturerPacedTransport{
+		base: &http.Transport{
+			DialContext: (&net.Dialer{Timeout: 3 * time.Second, Control: publicOnly}).DialContext,
+		},
+		next: make(map[string]time.Time),
 	},
 	CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 4 || !documentWebURL(r.URL) {
@@ -61,16 +64,18 @@ var documentPageClient = &http.Client{
 }
 
 type manufacturerPage struct {
-	URL        string             `json:"url"`
-	Title      string             `json:"title"`
-	Text       string             `json:"text"`
-	Truncated  bool               `json:"truncated,omitempty"`
-	Links      []manufacturerLink `json:"-"`
-	Heading    string             `json:"-"`
-	Publisher  string             `json:"-"`
-	ModelCells []string           `json:"-"`
-	References []manufacturerLink `json:"-"`
-	SiteSearch string             `json:"-"`
+	URL              string             `json:"url"`
+	Title            string             `json:"title"`
+	Text             string             `json:"text"`
+	Truncated        bool               `json:"truncated,omitempty"`
+	Links            []manufacturerLink `json:"-"`
+	Heading          string             `json:"-"`
+	Publisher        string             `json:"-"`
+	ModelCells       []string           `json:"-"`
+	References       []manufacturerLink `json:"-"`
+	SiteSearch       string             `json:"-"`
+	previewText      string
+	documentControls bool
 }
 
 type manufacturerResearch struct {
@@ -78,7 +83,7 @@ type manufacturerResearch struct {
 	Documents []manufacturerLink `json:"documents"`
 }
 
-func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, model string, render bool) manufacturerPage {
+func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, render bool) manufacturerPage {
 	u, err := url.Parse(page.URL)
 	if err != nil || !documentWebURL(u) {
 		return manufacturerPage{}
@@ -117,19 +122,16 @@ func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, m
 	// Publisher templates can bundle several megabytes of scripts before the specification table.
 	const maxPublisherHTMLBytes = 6 << 20
 	body, err := io.ReadAll(io.LimitReader(reader, maxPublisherHTMLBytes+1))
+	response.Body.Close()
 	if err != nil || len(body) > maxPublisherHTMLBytes {
 		return manufacturerPage{}
 	}
 	base := response.Request.URL
 	result := readManufacturerPage(body, base)
 	result.Links = resolveManufacturerDownloads(ctx, result.Links)
-	if !render {
+	if !render || (len(result.Links) > 0 && len(result.Text) >= 240 && !result.documentControls) {
+		result.previewText = extractManufacturerPreview(ctx, body, result.ModelCells)
 		return result
-	}
-	for _, link := range result.Links {
-		if matchesDocumentModel(link, model) && (result.Truncated || len(result.Text) >= 240) {
-			return result
-		}
 	}
 	rendered := renderDocumentPage(ctx, base, response.Header.Get("Content-Type"), body)
 	var added []manufacturerLink
@@ -149,6 +151,10 @@ func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, m
 	}
 	if len(rendered.Text) > len(result.Text) {
 		result.Title, result.Text, result.Truncated = rendered.Title, rendered.Text, rendered.Truncated
+	}
+	result.previewText = rendered.previewText
+	if result.previewText == "" {
+		result.previewText = extractManufacturerPreview(ctx, body, result.ModelCells)
 	}
 	return result
 }
