@@ -74,6 +74,7 @@ export async function renderManufacturerScan(route) {
         <div><dt>Chưa quét</dt><dd data-remaining>0</dd></div>
       </dl>
       <p class="small" data-current hidden></p>
+      <p class="small muted" data-pass-progress hidden></p>
       <p class="catalog-error" role="status" data-message hidden></p>
     </section>
     <section class="card catalog-issues">
@@ -111,6 +112,7 @@ export async function renderManufacturerScan(route) {
   let loadedSite;
   let lastRows = "";
   let inAction = false;
+  let rowsInFlight = false;
 
   function message(text) {
     el("message").textContent = text || "";
@@ -138,14 +140,17 @@ export async function renderManufacturerScan(route) {
     el("retry").disabled = active || !(job.missing || job.retry || job.attached || job.documents_only || job.pages_pending);
     el("retry").textContent = retryPass ? "Tiếp tục tìm lại" : "Tìm lại nguồn";
     el("reset").disabled = active || (!job.done && job.status === "idle");
-    el("current").hidden = !job.current?.length;
-    el("current").textContent = job.current?.join(" · ") || "";
+    el("current").hidden = !active || !job.current?.length;
+    el("current").textContent = active ? job.current?.join(" · ") || "" : "";
+    el("pass-progress").hidden = job.pass_kind !== "retry";
+    el("pass-progress").textContent = `Đã tra cứu lại ${fmt(job.pass_done || 0)} sản phẩm trong lượt này.`;
     message(job.message);
   }
 
   function loadRows() {
     const request = ++rowRequest;
     const selected = site.value;
+    rowsInFlight = true;
     return api(endpoint, { site: selected, results: 1, filter: filter.value, before: cursor || "" }).then(result => {
       if (!panel.isConnected || request !== rowRequest) return;
       nextCursor = result.next;
@@ -164,6 +169,8 @@ export async function renderManufacturerScan(route) {
         el("empty").textContent = error.message;
         el("empty").hidden = false;
       }
+    }).finally(() => {
+      if (request === rowRequest) rowsInFlight = false;
     });
   }
 
@@ -172,6 +179,7 @@ export async function renderManufacturerScan(route) {
     window.clearTimeout(timer);
     const request = ++generation;
     const selected = site.value;
+    let pollDelay = 3000;
     if (action) {
       inAction = true;
       site.disabled = true;
@@ -191,8 +199,8 @@ export async function renderManufacturerScan(route) {
       el("products").href = toHash({ scope: "site:" + selected });
       el("dump").href = endpoint + "?" + new URLSearchParams({ site: selected, dump: 1 });
       el("products").hidden = el("dump").hidden = false;
-      void loadRows();
-      if (job.status === "running" || job.status === "stopping") timer = window.setTimeout(update, 1800);
+      if (action || !rowsInFlight) void loadRows();
+      pollDelay = job.status === "running" || job.status === "stopping" ? 1800 : 6000;
     } catch (error) {
       if (panel.isConnected && request === generation) {
         message(error.message);
@@ -201,7 +209,6 @@ export async function renderManufacturerScan(route) {
           if (job && panel.isConnected && request === generation) {
             draw(job);
             message(error.message);
-            if (job.status === "running" || job.status === "stopping") timer = window.setTimeout(update, 1800);
           }
         }
       }
@@ -210,6 +217,7 @@ export async function renderManufacturerScan(route) {
         site.disabled = false;
         inAction = false;
       }
+      if (panel.isConnected && request === generation) timer = window.setTimeout(update, pollDelay);
     }
   }
 
@@ -219,6 +227,7 @@ export async function renderManufacturerScan(route) {
   });
   site.addEventListener("change", () => {
     rowRequest++;
+    rowsInFlight = false;
     for (const key of ["start", "pause", "retry", "reset"]) el(key).disabled = true;
     el("rows").replaceChildren();
     lastRows = "";

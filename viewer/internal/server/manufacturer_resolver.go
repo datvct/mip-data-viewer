@@ -605,7 +605,7 @@ func (resolver *manufacturerResolver) pdfMatches(ctx context.Context, address, m
 	}
 	outcome := resolver.readPDF.DoChan(key, func() (any, error) {
 		resolver.mu.Lock()
-		cached, exists := resolver.documents[address]
+		cached, exists := resolver.documents[key]
 		resolver.mu.Unlock()
 		if exists {
 			return cached, nil
@@ -628,7 +628,7 @@ func (resolver *manufacturerResolver) pdfMatches(ctx context.Context, address, m
 				break
 			}
 		}
-		resolver.documents[address] = text
+		resolver.documents[key] = text
 		resolver.mu.Unlock()
 		return text, nil
 	})

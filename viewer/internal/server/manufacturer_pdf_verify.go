@@ -10,10 +10,9 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
-
-const manufacturerMaxPDFBytes = 12 << 20
 
 func readManufacturerPDFText(ctx context.Context, raw string) (string, error) {
 	target, err := url.Parse(raw)
@@ -21,8 +20,14 @@ func readManufacturerPDFText(ctx context.Context, raw string) (string, error) {
 		return "", errors.New("invalid PDF address")
 	}
 	budget := 5 * time.Second
+	maxBytes, firstPage, lastPage, maxText := 12<<20, 1, 18, 512<<10
 	if deep, _ := ctx.Value(manufacturerThoroughRead{}).(bool); deep {
 		budget = 23 * time.Second
+		maxBytes, lastPage, maxText = 32<<20, 120, 2<<20
+		hint, _ := strings.CutPrefix(target.Fragment, "page=")
+		if page, err := strconv.Atoi(hint); err == nil && page > 0 && page <= 1000 {
+			firstPage, lastPage = max(1, page-2), page+2
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -42,34 +47,38 @@ func readManufacturerPDFText(ctx context.Context, raw string) (string, error) {
 		registeredManufacturerDomain(raw) != registeredManufacturerDomain(response.Request.URL.String()) {
 		return "", errors.New("unexpected PDF response")
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, manufacturerMaxPDFBytes+1))
-	if err != nil || len(body) > manufacturerMaxPDFBytes || !bytes.HasPrefix(body, []byte("%PDF-")) {
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(maxBytes)+1))
+	if err != nil || len(body) > maxBytes || !bytes.HasPrefix(body, []byte("%PDF-")) {
 		return "", errors.New("invalid or oversized PDF")
 	}
-	text, err := extractManufacturerPDF(ctx, body, 18)
+	text, err := extractManufacturerPDF(ctx, body, firstPage, lastPage, maxText)
 	return string(text), err
 }
 
-func extractManufacturerPDF(ctx context.Context, body []byte, pages int) ([]byte, error) {
+func extractManufacturerPDF(ctx context.Context, body []byte, firstPage, lastPage, maxText int) ([]byte, error) {
 	var command *exec.Cmd
 	if binary, err := exec.LookPath("pdftotext"); err == nil {
-		command = exec.CommandContext(ctx, binary, "-f", "1", "-l", strconv.Itoa(pages), "-layout", "-", "-")
+		command = exec.CommandContext(ctx, binary, "-f", strconv.Itoa(firstPage), "-l", strconv.Itoa(lastPage), "-layout", "-", "-")
 	} else if runtime.GOOS == "darwin" {
 		command = exec.CommandContext(ctx, "/usr/bin/swift", "-e", manufacturerPDFKitScript)
+		command.Env = append(command.Environ(), "MIP_PDF_FIRST_PAGE="+strconv.Itoa(firstPage), "MIP_PDF_LAST_PAGE="+strconv.Itoa(lastPage))
 	} else {
 		return nil, exec.ErrNotFound
 	}
 	command.Stdin = bytes.NewReader(body)
-	var output manufacturerPDFOutput
+	output := manufacturerPDFOutput{limit: maxText}
 	command.Stdout = &output
 	err := command.Run()
 	return output.Bytes(), err
 }
 
-type manufacturerPDFOutput struct{ bytes.Buffer }
+type manufacturerPDFOutput struct {
+	bytes.Buffer
+	limit int
+}
 
 func (output *manufacturerPDFOutput) Write(data []byte) (int, error) {
-	if output.Len()+len(data) > 512<<10 {
+	if output.Len()+len(data) > output.limit {
 		return 0, io.ErrShortWrite
 	}
 	return output.Buffer.Write(data)
@@ -80,7 +89,9 @@ import Foundation
 import PDFKit
 let data = FileHandle.standardInput.readDataToEndOfFile()
 if let pdf = PDFDocument(data: data) {
-    for index in 0..<min(18, pdf.pageCount) {
+    let first = Int(ProcessInfo.processInfo.environment["MIP_PDF_FIRST_PAGE"] ?? "") ?? 1
+    let last = Int(ProcessInfo.processInfo.environment["MIP_PDF_LAST_PAGE"] ?? "") ?? 18
+    for index in min(first - 1, pdf.pageCount)..<min(last, pdf.pageCount) {
         print(String((pdf.page(at: index)?.string ?? "").prefix(24000)))
         print("\u{000C}")
     }

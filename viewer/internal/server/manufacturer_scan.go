@@ -44,6 +44,7 @@ type manufacturerScanJob struct {
 	Unchecked int64    `json:"pages_pending"`
 	Missing   int64    `json:"missing"`
 	Retry     int64    `json:"retry"`
+	PassDone  int64    `json:"pass_done"`
 	Current   []string `json:"current,omitempty"`
 	Revision  int64    `json:"-"`
 	Cursor    int64    `json:"-"`
@@ -136,11 +137,11 @@ func (scan *manufacturerScan) state(site string) (manufacturerScanJob, error) {
 	}
 	err = scan.db.QueryRow(`SELECT count(*),coalesce(sum(state='verified'),0),coalesce(sum(state IN ('collected','verified')),0),
 		coalesce(sum(state='attached'),0),coalesce(sum(state='documents'),0),coalesce(sum(state='page_pending'),0),
-		coalesce(sum(state='missing'),0),coalesce(sum(state='retry'),0)
-		FROM manufacturer_scan_results WHERE site=? AND revision=?`, site, job.Revision).
-		Scan(&job.Done, &job.Verified, &job.Found, &job.Attached, &job.Documents, &job.Unchecked, &job.Missing, &job.Retry)
+		coalesce(sum(state='missing'),0),coalesce(sum(state='retry'),0),coalesce(sum(pass=?),0)
+		FROM manufacturer_scan_results WHERE site=? AND revision=?`, job.Pass, site, job.Revision).
+		Scan(&job.Done, &job.Verified, &job.Found, &job.Attached, &job.Documents, &job.Unchecked, &job.Missing, &job.Retry, &job.PassDone)
 	scan.mu.Lock()
-	if scan.activeSite == site {
+	if scan.activeSite == site && (job.Status == "running" || job.Status == "stopping") {
 		for _, title := range scan.current {
 			job.Current = append(job.Current, title)
 		}

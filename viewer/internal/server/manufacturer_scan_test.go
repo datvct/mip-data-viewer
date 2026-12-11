@@ -520,6 +520,48 @@ func TestManufacturerCrawlerSearchesPublisherSiteBeyondExistingAttachment(t *tes
 	}
 }
 
+func TestManufacturerCrawlerFindsExactModelInsideSearchCatalog(t *testing.T) {
+	const catalog = "https://distributor.example/files/product-catalog.pdf#page=59"
+	const otherCatalog = "https://distributor.example/files/older-catalog.pdf"
+	const model = "AX1200-2000C(F)"
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []manufacturerLink{
+			{URL: otherCatalog, Title: "Product Catalog"},
+			{URL: catalog, Title: "Product Catalog"},
+		}})
+	}))
+	t.Cleanup(search.Close)
+	t.Setenv("SEARXNG_URL", search.URL)
+	t.Setenv("OPENSERP_URL", "")
+	t.Setenv("SERPER_API_KEY", "")
+	resolver := newManufacturerResolver(t.Context())
+	resolver.documents[catalog+"\x00deep"] = "Model " + model
+	resolver.documents[otherCatalog+"\x00deep"] = "Model AX1200-200C(F)"
+	item := source.M{"brand": "Acme", "sku": model, "url": "https://dealer.example/ax1200"}
+	result := resolver.crawl(t.Context(), item, false)
+	if result.State != "documents" || len(result.Sources) != 0 || len(result.Documents) != 1 ||
+		result.Documents[0].URL != catalog || result.Documents[0].Content != model {
+		t.Fatalf("catalog model evidence was not used: %+v", result)
+	}
+}
+
+func TestManufacturerCrawlerReportsNoMatchWhenSearchResponded(t *testing.T) {
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []manufacturerLink{
+			{URL: "https://unrelated.example/article", Title: "Unrelated article"},
+		}})
+	}))
+	t.Cleanup(search.Close)
+	t.Setenv("SEARXNG_URL", search.URL)
+	t.Setenv("OPENSERP_URL", "")
+	t.Setenv("SERPER_API_KEY", "")
+	resolver := newManufacturerResolver(t.Context())
+	result := resolver.crawl(t.Context(), source.M{"sku": "AX-101"}, false)
+	if result.State != "missing" || result.Issue != manufacturerSearchNoMatch || result.providerUnavailable {
+		t.Fatalf("unexpected result for a successful search with no match: %+v", result)
+	}
+}
+
 func TestManufacturerCrawlerKeepsSearchingAfterDocumentOnlyHits(t *testing.T) {
 	const directPDF = "https://acme.example/zx520.pdf"
 	const fileViewer = "https://acme.example/files/ZX520"
@@ -852,6 +894,35 @@ func TestManufacturerSavesSearchLinksWithoutRequestingPublisherPage(t *testing.T
 				t.Fatalf("unexpected saved search results: %+v, %v", saved, err)
 			}
 		})
+	}
+}
+
+func TestManufacturerKeepsRelatedLinkWhenPageIsBlocked(t *testing.T) {
+	const site = "dealer.example"
+	const page = "https://acme.example/products/linear-power-supply"
+	scan := newManufacturerScanFixture(t, site, 1)
+	_, revision, _ := scan.store.Path(site)
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []manufacturerLink{
+			{URL: page, Title: "Acme Linear Power Supplies", Content: "Specifications for Acme AX-101"},
+			{URL: "https://other.example/ax-102", Title: "AX-102 power supply"},
+		}})
+	}))
+	defer search.Close()
+	t.Setenv("SEARXNG_URL", search.URL)
+	t.Setenv("OPENSERP_URL", "")
+	t.Setenv("SERPER_API_KEY", "")
+	resolver := newManufacturerResolver(t.Context())
+	blocked := manufacturerPage{URL: page, Title: "403 Forbidden"}
+	resolver.pages[page], resolver.pages[page+"\x00rendered"] = blocked, blocked
+	job := manufacturerScanJob{Site: site, Revision: revision.UnixNano()}
+	item := manufacturerScanItem{ID: 1, URL: "https://" + site + "/AX-101"}
+	if _, err := scan.processProduct(t.Context(), job, item, resolver.crawl); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := scan.savedResult(t.Context(), site, job.Revision, item.ID)
+	if err != nil || saved.State != "page_pending" || len(saved.Sources) != 1 || saved.Sources[0].URL != page {
+		t.Fatalf("expected blocked page link to be stored for review: %+v, %v", saved, err)
 	}
 }
 

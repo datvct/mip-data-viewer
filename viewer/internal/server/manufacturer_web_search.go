@@ -24,6 +24,9 @@ var manufacturerWebSearchClient = &http.Client{
 }
 
 const openSERPResponseTimeout = 15 * time.Second
+const openSERPBatchTimeout = time.Minute + manufacturerSearchConcurrency*openSERPResponseTimeout + 5*time.Second
+
+type waitForOpenSERP struct{}
 
 var errOpenSERPCooldown = errors.New("OpenSERP đang tạm nghỉ sau khi phản hồi chậm hoặc giới hạn truy vấn.")
 var errOpenSERPQueue = errors.New("Chưa đến lượt gửi truy vấn tới OpenSERP.")
@@ -53,8 +56,17 @@ func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacture
 		if ctx.Err() != nil {
 			return nil, errOpenSERPQueue
 		}
-		if time.Now().Before(retryAfter) {
-			return nil, errOpenSERPCooldown
+		if delay := time.Until(retryAfter); delay > 0 {
+			if wait, _ := ctx.Value(waitForOpenSERP{}).(bool); !wait {
+				return nil, errOpenSERPCooldown
+			}
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return nil, errOpenSERPQueue
+			}
 		}
 		endpoint, err := webSearchEndpoint(base, "google/search")
 		if err != nil {
@@ -80,9 +92,12 @@ func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacture
 		}
 		if err := requestManufacturerSearch(request, "OpenSERP", &result); err != nil {
 			var status manufacturerSearchHTTPError
-			if errors.Is(context.Cause(requestCtx), errOpenSERPResponseDeadline) ||
-				(errors.As(err, &status) && (status.code == http.StatusTooManyRequests || status.code == http.StatusGatewayTimeout)) {
+			hasStatus := errors.As(err, &status)
+			if hasStatus && status.code == http.StatusTooManyRequests {
 				retryAfter = time.Now().Add(time.Minute)
+			} else if errors.Is(context.Cause(requestCtx), errOpenSERPResponseDeadline) ||
+				(hasStatus && status.code == http.StatusGatewayTimeout) {
+				retryAfter = time.Now().Add(3 * time.Second)
 			}
 			return nil, err
 		}

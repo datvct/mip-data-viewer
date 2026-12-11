@@ -106,3 +106,24 @@ func TestOpenSERPBacksOffAfterGatewayTimeout(t *testing.T) {
 		t.Fatalf("expected cooldown, got %v", err)
 	}
 }
+
+func TestOpenSERPBatchWaitsForRecoveryAfterGatewayTimeout(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("text") == "first" {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"type":"organic","url":"https://acme.example/products/ax-100","title":"Acme AX-100"}]}`))
+	}))
+	t.Cleanup(service.Close)
+	search := newOpenSERPSearch(service.URL)
+	if _, err := search(t.Context(), "first"); err == nil {
+		t.Fatal("expected an upstream timeout for the first product")
+	}
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), waitForOpenSERP{}, true), 6*time.Second)
+	defer cancel()
+	links, err := search(ctx, "second")
+	if err != nil || len(links) != 1 || links[0].Title != "Acme AX-100" {
+		t.Fatalf("batch search did not reach OpenSERP after cooldown: %+v, %v", links, err)
+	}
+}

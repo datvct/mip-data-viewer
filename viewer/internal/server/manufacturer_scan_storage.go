@@ -234,11 +234,18 @@ func encodeManufacturerScanResult(result manufacturerScanResult) (string, string
 	return string(payload), string(references), err
 }
 
+var manufacturerSavedIssueText = strings.NewReplacer(
+	"Công cụ tìm kiếm trả về các liên kết lạc đề. Cần thử lại.", manufacturerSearchNoMatch,
+	"Đã tra cứu trên web nhưng chưa có nguồn khớp mã thiết bị. Có thể thử lại.", manufacturerSearchNoMatch,
+	"Các nguồn đã phản hồi chưa có kết quả khớp mã thiết bị. Cần thử lại khi OpenSERP sẵn sàng.", errManufacturerSearchDeferred.Error(),
+)
+
 func decodeManufacturerScanResult(payload, references string) (manufacturerScanResult, error) {
 	var result manufacturerScanResult
 	if err := json.Unmarshal([]byte(payload), &result); err != nil {
 		return result, err
 	}
+	result.Issue = manufacturerSavedIssueText.Replace(result.Issue)
 	if err := json.Unmarshal([]byte(references), &result.References); err != nil {
 		return result, err
 	}
