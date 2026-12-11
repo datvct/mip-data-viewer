@@ -157,7 +157,14 @@ export PORT
 
 if [ -n "$DOMAIN" ]; then
   echo "== Chạy với HTTPS tại https://$DOMAIN"
-  BIND=127.0.0.1 VIEWER_PORT=8764 TRUST_PROXY=1 docker compose --profile https up -d --build --wait --wait-timeout 300
+  # A --profile flag overrides the profiles from COMPOSE_PROFILES.
+  active_profiles=${COMPOSE_PROFILES-$(compose_value COMPOSE_PROFILES)}
+  case ",$active_profiles," in
+    *,https,*) ;;
+    *) active_profiles="${active_profiles:+$active_profiles,}https" ;;
+  esac
+  COMPOSE_PROFILES="$active_profiles" BIND=127.0.0.1 VIEWER_PORT=8764 TRUST_PROXY=1 \
+    docker compose up -d --build --wait --wait-timeout 300
 else
   echo "== Chạy không có tên miền (mạng LAN)"
   VIEWER_PORT="${VIEWER_PORT:-$PORT}" docker compose up -d --build --wait --wait-timeout 300

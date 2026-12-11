@@ -16,7 +16,8 @@ database và mật khẩu quản trị nếu chưa có. Các giá trị được
 để dùng lại khi cập nhật. Lấy `ADMIN_PASSWORD` trong file để đăng nhập lần đầu.
 
 Có thể chuẩn bị `.env` từ `.env.example` trước khi chạy nếu dùng tên miền hoặc
-hệ thống bên ngoài. Điền `DOMAIN` để bật HTTPS. Để xử lý nội dung và ảnh
+hệ thống bên ngoài. Điền `DOMAIN` để bật HTTPS cùng các dịch vụ trong profile
+Compose đã chọn. Để xử lý nội dung và ảnh
 catalog, điền `CATALOG_N8N_WEBHOOK_URL`, `CATALOG_N8N_TOKEN` và cấu hình
 S3/MinIO trỏ tới bucket hiện có. `CATALOG_JOB_TOKEN` dùng khi hệ thống khác
 chủ động gọi API khởi chạy catalog.
