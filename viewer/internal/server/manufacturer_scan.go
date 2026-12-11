@@ -241,7 +241,7 @@ func (scan *manufacturerScan) scanProducts(ctx context.Context, db *sql.DB, job 
 	if resolve == nil {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		resolve = newManufacturerResolver(ctx).crawl
+		resolve = scan.newCrawlResolver(ctx).crawl
 	}
 	return scan.scanFastProducts(ctx, db, job, resolve)
 }

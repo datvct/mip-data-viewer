@@ -21,21 +21,23 @@ import (
 )
 
 type manufacturerResolver struct {
-	ctx        context.Context
-	searchSlot chan struct{}
-	pageSlot   chan struct{}
-	pdfSlot    chan struct{}
-	mu         sync.Mutex
-	pages      map[string]manufacturerPage
-	fetch      singleflight.Group
-	verified   map[string]manufacturerScanResult
-	models     singleflight.Group
-	documents  map[string]string
-	readPDF    singleflight.Group
-	searches   singleflight.Group
-	searchHits map[string]manufacturerSearchHits
-	knownPages map[string][]string
-	sitemaps   map[string][]manufacturerLink
+	ctx            context.Context
+	searchSlot     chan struct{}
+	pageSlot       chan struct{}
+	pdfSlot        chan struct{}
+	mu             sync.Mutex
+	pages          map[string]manufacturerPage
+	fetch          singleflight.Group
+	verified       map[string]manufacturerScanResult
+	models         singleflight.Group
+	documents      map[string]string
+	readPDF        singleflight.Group
+	searches       singleflight.Group
+	searchHits     map[string]manufacturerSearchHits
+	knownPages     map[string][]string
+	sitemaps       map[string][]manufacturerLink
+	savedSites     func(context.Context, string, string, string) []manufacturerLink
+	publisherIndex func(context.Context, string, string) []publisherSearchHit
 }
 
 type manufacturerSearchHits struct {

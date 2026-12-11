@@ -114,8 +114,10 @@ func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, m
 	if mimeType != "text/html" && mimeType != "application/xhtml+xml" {
 		return manufacturerPage{}
 	}
-	body, err := io.ReadAll(io.LimitReader(reader, maxDocumentPageBytes+1))
-	if err != nil || len(body) > maxDocumentPageBytes {
+	// Publisher templates can bundle several megabytes of scripts before the specification table.
+	const maxPublisherHTMLBytes = 6 << 20
+	body, err := io.ReadAll(io.LimitReader(reader, maxPublisherHTMLBytes+1))
+	if err != nil || len(body) > maxPublisherHTMLBytes {
 		return manufacturerPage{}
 	}
 	base := response.Request.URL

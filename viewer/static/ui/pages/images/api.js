@@ -8,15 +8,45 @@ function base64(blob, limit) {
   });
 }
 
-async function post(path, data) {
-  const response = await fetch(path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+async function post(path, data, { backgroundJob = false } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (backgroundJob) headers.Prefer = "respond-async";
+  let response = await fetch(path, {
+    method: "POST", headers, body: JSON.stringify(data),
   });
+  if (backgroundJob && response.status === 202) {
+    const { id } = await response.json().catch(() => ({}));
+    if (typeof id !== "string" || !/^[a-z2-7]+$/i.test(id)) {
+      throw new Error("Dịch vụ chưa trả về lượt xử lý ảnh.");
+    }
+    response = await waitForImageJob(`/api/image/jobs/${id}`);
+  }
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
     throw new Error(problem?.error ?? `Yêu cầu thất bại (HTTP ${response.status}).`);
   }
   return response;
+}
+
+async function waitForImageJob(location) {
+  const deadline = Date.now() + 11 * 60 * 1000;
+  let connectionFailures = 0;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    const response = await fetch(location, {
+      cache: "no-store", signal: AbortSignal.timeout(12000),
+    }).catch(() => null);
+    const gatewayError = response && [502, 503, 504].includes(response.status) &&
+      !response.headers.get("content-type")?.startsWith("application/json");
+    if (!response || gatewayError) {
+      if (++connectionFailures < 4) continue;
+      if (response) return response;
+      throw new Error("Mất kết nối khi đang chờ kết quả xử lý ảnh.");
+    }
+    if (response.status !== 202) return response;
+    connectionFailures = 0;
+  }
+  throw new Error("Đã hết thời gian chờ kết quả xử lý ảnh.");
 }
 
 async function getJSON(path) {
@@ -66,7 +96,7 @@ async function downloadImage(value) {
 async function processImage(image, { engine, mask, template } = {}) {
   if (!/^image\/(png|jpeg|webp)$/.test(image.type)) throw new Error("Chọn ảnh PNG, JPEG hoặc WebP.");
   const request = { image: await base64(image, 10 * 1024 * 1024), engine, mask, template };
-  const response = await post("/api/image/process", request);
+  const response = await post("/api/image/process", request, { backgroundJob: true });
   if (response.status === 204) return { message: "Chưa nhận diện được watermark." };
   const regions = JSON.parse(response.headers.get("X-Watermark-Regions") ?? "[]");
   const needsReview = response.headers.get("X-Watermark-Review") === "review";
@@ -82,7 +112,7 @@ async function processBackground(image, background, engine, region) {
   const response = await post("/api/image/background", {
     image: await base64(image, 10 * 1024 * 1024),
     background, engine, region,
-  });
+  }, { backgroundJob: true });
   if (response.headers.get("content-type") !== "image/png") {
     throw new Error("Dịch vụ tách nền trả về định dạng không hợp lệ.");
   }

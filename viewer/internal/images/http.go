@@ -52,7 +52,13 @@ func (service *Service) imageProcessAPI(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteJSON(w, http.StatusBadRequest, M{"error": "Ảnh, mẫu logo hoặc vùng tô không hợp lệ hoặc vượt quá dung lượng cho phép."})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), imageprocessor.WatermarkTimeout)
+	service.imageJobs.run(w, r, imageprocessor.WatermarkTimeout, func(ctx context.Context, w http.ResponseWriter) {
+		service.writeWatermarkResult(ctx, w, input)
+	})
+}
+
+func (service *Service) writeWatermarkResult(ctx context.Context, w http.ResponseWriter, input imageprocessor.WatermarkInput) {
+	ctx, cancel := context.WithTimeout(ctx, imageprocessor.WatermarkTimeout)
 	defer cancel()
 	response, err := service.processor.RemoveWatermark(ctx, input)
 	if err != nil {
@@ -104,7 +110,13 @@ func (service *Service) imageBackgroundAPI(w http.ResponseWriter, r *http.Reques
 		httpx.WriteJSON(w, http.StatusBadRequest, M{"error": "Ảnh không hợp lệ hoặc vượt quá 10 MB."})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), imageprocessor.BackgroundTimeout)
+	service.imageJobs.run(w, r, imageprocessor.BackgroundTimeout, func(ctx context.Context, w http.ResponseWriter) {
+		service.writeBackgroundResult(ctx, w, input)
+	})
+}
+
+func (service *Service) writeBackgroundResult(ctx context.Context, w http.ResponseWriter, input imageprocessor.BackgroundInput) {
+	ctx, cancel := context.WithTimeout(ctx, imageprocessor.BackgroundTimeout)
 	defer cancel()
 	response, err := service.processor.ChangeBackground(ctx, input)
 	if err != nil {

@@ -200,7 +200,7 @@ func (scan *manufacturerScan) respondToLookup(w http.ResponseWriter, r *http.Req
 	defer cancel()
 	site := item["site"].(string)
 	id := item["id"].(int64)
-	resolver := newManufacturerResolver(ctx)
+	resolver := scan.newCrawlResolver(ctx)
 	var result manufacturerScanResult
 	if repairedFile {
 		result = newManufacturerCrawlResult(identity)

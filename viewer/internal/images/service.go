@@ -18,6 +18,7 @@ type Service struct {
 	imageResultMu     sync.Mutex
 	imageResultDB     *sql.DB
 	productSlot       chan struct{}
+	imageJobs         imageJobs
 }
 
 func New(sources *source.Store, processor *imageprocessor.Client, baseDir, dumpsDir string, isAdmin func(*http.Request) bool) *Service {
@@ -32,6 +33,7 @@ type M = map[string]any
 func (service *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/image/process", service.imageProcessAPI)
 	mux.HandleFunc("/api/image/background", service.imageBackgroundAPI)
+	mux.HandleFunc("GET /api/image/jobs/{id}", service.imageJobs.serve)
 	mux.HandleFunc("/api/image/capabilities", service.imageCapabilitiesAPI)
 	mux.HandleFunc("/api/image/source", imageSourceAPI)
 	mux.HandleFunc("/api/image/sites", service.imageSitesAPI)

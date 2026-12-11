@@ -152,3 +152,12 @@ func (auth *Service) IsAdmin(r *http.Request) bool {
 	user := auth.sessionUser(r)
 	return user != nil && user.Role == "admin"
 }
+
+// SessionFingerprint identifies the authenticated session without retaining its cookie.
+// Call it only after RequireLogin has accepted the request.
+func SessionFingerprint(r *http.Request) [sha256.Size]byte {
+	if cookie, err := r.Cookie(cookieName); err == nil {
+		return sha256.Sum256([]byte(cookie.Value))
+	}
+	return [sha256.Size]byte{}
+}

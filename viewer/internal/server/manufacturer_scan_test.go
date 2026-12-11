@@ -412,6 +412,34 @@ func TestManufacturerCrawlerFollowsRelevantLinksFromBrandWebsite(t *testing.T) {
 	}
 }
 
+func TestManufacturerPublisherIndexFindsModelOnSeriesPage(t *testing.T) {
+	const right = "https://acme.example/products/series"
+	const wrong = "https://acme.example/products/wrong-series"
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []manufacturerLink{{URL: "https://noise.example/", Title: "Noise"}},
+		})
+	}))
+	defer search.Close()
+	t.Setenv("SEARXNG_URL", search.URL)
+	resolver := newManufacturerResolver(t.Context())
+	resolver.pages[right] = manufacturerPage{URL: right, Title: "Acme series", Text: "Input specifications", ModelCells: []string{"AX902", "AX903"}}
+	resolver.pages[wrong] = manufacturerPage{URL: wrong, Title: "Acme other series", Text: "AX902R", ModelCells: []string{"AX902R"}}
+	resolver.publisherIndex = func(_ context.Context, root, model string) []publisherSearchHit {
+		if root != "https://acme.example/" || model != "AX902" {
+			return nil
+		}
+		return []publisherSearchHit{{URL: wrong, Subtype: "product"}, {URL: right, Subtype: "page"}}
+	}
+	resolver.savedSites = func(context.Context, string, string, string) []manufacturerLink {
+		return []manufacturerLink{{URL: "https://acme.example/"}}
+	}
+	result := resolver.crawl(t.Context(), source.M{"brand": "Acme", "sku": "AX902", "url": "https://dealer.example/ax902"}, false)
+	if result.State != "collected" || len(result.Sources) != 1 || result.Sources[0].URL != right {
+		t.Fatalf("publisher fallback failed to select the matching series: %+v", result)
+	}
+}
+
 func TestManufacturerCrawlerSearchesPublisherSiteBeyondExistingAttachment(t *testing.T) {
 	const home = "https://acme.example/"
 	const pdf = "https://acme.example/Acme_Datasheet_AX_2023.pdf"
