@@ -76,7 +76,7 @@ func (service *Service) backfillSourcePayloads(ctx context.Context, db *catalogD
 			var documents, sourceParts any
 			var body catalogSourceBody
 			if raw, ok := record["data"].(json.RawMessage); ok && json.Unmarshal(raw, &body) == nil {
-				documents = documentURLsJSON(item.SourceURL, body.Metadata.DocumentURLs)
+				documents = documentURLsJSON(item.SourceURL, body.documentURLs(item.SourceURL))
 				sourceParts = sourcePartsJSON(body.sourceParts())
 			}
 			var specs []catalogSpec

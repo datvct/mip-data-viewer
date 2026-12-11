@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,37 @@ import (
 
 	"crawlviewer/internal/source"
 )
+
+func TestCatalogCandidatesUseSavedItemSources(t *testing.T) {
+	const site = "test.example"
+	const page = "https://acme.example/AX-101"
+	const pdf = "https://cdn.example/download/AX-101-datasheet.pdf"
+	scan := newManufacturerScanFixture(t, site, 2)
+	ctx := context.Background()
+	item, err := scan.store.Item(map[string]string{"site": site, "id": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, revision, _ := scan.store.Path(site)
+	if _, err := scan.saveDetailResult(ctx, item, revision.UnixNano(), time.Now(), manufacturerScanResult{
+		Brand: "Acme", Model: "AX-101", State: "collected",
+		Sources:   []manufacturerLink{{URL: page, Title: "AX-101"}},
+		Documents: []manufacturerLink{{URL: pdf + "#page=2", PageURL: page, Content: "AX-101"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scan.CatalogCandidateURLs(ctx, item); err != nil || !slices.Equal(got, []string{page, pdf}) {
+		t.Fatalf("catalog candidates = %v, err = %v", got, err)
+	}
+	item["id"] = int64(2)
+	if got, err := scan.CatalogCandidateURLs(ctx, item); err != nil || len(got) != 0 {
+		t.Fatalf("another product's candidates = %v, err = %v", got, err)
+	}
+	item["id"], item["url"] = int64(1), "https://test.example/another-model"
+	if got, err := scan.CatalogCandidateURLs(ctx, item); err != nil || len(got) != 0 {
+		t.Fatalf("stale candidates = %v, err = %v", got, err)
+	}
+}
 
 func TestManufacturerScanFastAndRetry(t *testing.T) {
 	const site = "test.example"

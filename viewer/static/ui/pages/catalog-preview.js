@@ -43,6 +43,9 @@ function imageTile(url, label, missing = 'Chưa có ảnh') {
 function documentName(url) {
   try {
     const parsed = new URL(url);
+    if (parsed.hostname === 'drive.google.com' && (parsed.pathname.startsWith('/file/d/') || parsed.pathname === '/open')) {
+      return 'Tài liệu trên Google Drive';
+    }
     const name = parsed.pathname.split('/').filter(Boolean).at(-1);
     return name ? decodeURIComponent(name) : parsed.hostname;
   } catch {
@@ -74,7 +77,8 @@ function productPreview(item, site) {
   const documentLinks = new Map((item.manufacturer_references || [])
     .filter(ref => ref.download_page)
     .map(ref => [ref.url, '/api/catalog/document?' + new URLSearchParams({ site, id: item.id, url: ref.url })]));
-  const documentLink = url => `<a href="${esc(documentLinks.get(url) || url)}" target="_blank" rel="noopener noreferrer">${esc(documentName(url))}</a>`;
+  const documentTitles = new Map((item.manufacturer_references || []).filter(ref => ref.title).map(ref => [ref.url, ref.title]));
+  const documentLink = url => `<a href="${esc(documentLinks.get(url) || url)}" target="_blank" rel="noopener noreferrer">${esc(documentTitles.get(url) || documentName(url))}</a>`;
   const manufacturerReferences = (item.manufacturer_references || []).filter(ref =>
     manufacturerSources.includes(ref.url) && ref.specifications?.length);
   const parts = item.product_parts || [];

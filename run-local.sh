@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start this repository's image processor and viewer from one terminal.
+# Start the image processor, viewer and optional MIP search from one terminal.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -40,6 +40,41 @@ prepare_processor() {
   export IMAGE_PROCESSOR_PORT=$IMAGE_PORT
 }
 
+start_mip_search() {
+  [ -n "${MIP_SEARCH_DIR:-}" ] || return 0
+  SEARCH_URL=${SEARXNG_URL:-http://127.0.0.1:8888}
+  SEARCH_URL=${SEARCH_URL%/}
+  case "$SEARCH_URL" in
+    http://127.0.0.1:8888|http://localhost:8888) ;;
+    *) return 0 ;;
+  esac
+  if curl -fsS --max-time 1 "$SEARCH_URL/config" >/dev/null 2>&1; then
+    echo "Dùng lại dịch vụ tra cứu SearXNG tại $SEARCH_URL."
+    return 0
+  fi
+
+  if ! SEARCH_DIR=$(CDPATH= cd -- "$ROOT" && cd -- "$MIP_SEARCH_DIR" && pwd) ||
+     [ ! -x "$SEARCH_DIR/.local-searxng/.venv/bin/python" ] ||
+     [ ! -f "$SEARCH_DIR/config/searxng/settings.yml" ]; then
+    echo "Chưa có môi trường SearXNG của MIP. Kiểm tra MIP_SEARCH_DIR và cấu hình dev:search." >&2
+    return 0
+  fi
+
+  # Run the same command as MIP's dev:search and keep the server PID for cleanup.
+  (cd "$SEARCH_DIR/.local-searxng" &&
+    SEARXNG_SETTINGS_PATH="$SEARCH_DIR/config/searxng/settings.yml" exec .venv/bin/python -m searx.webapp) &
+  SEARXNG_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -fsS --max-time 1 "$SEARCH_URL/config" >/dev/null 2>&1; then
+      echo "Dịch vụ tra cứu SearXNG sẵn sàng tại $SEARCH_URL."
+      return 0
+    fi
+    if ! kill -0 "$SEARXNG_PID" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  echo "Chưa kết nối được SearXNG tại $SEARCH_URL. Viewer vẫn khởi động." >&2
+}
+
 if [ "${1:-}" = --processor-only ]; then
   prepare_processor
   echo "Dịch vụ xử lý ảnh trên cổng $IMAGE_PORT. Nhấn Ctrl+C để dừng."
@@ -63,7 +98,12 @@ fi
 (cd "$IMAGE_DIR" && exec "$PY_ENV/bin/python" service.py) &
 PROCESSOR_PID=$!
 WITHOUTBG_PID=
+SEARXNG_PID=
 cleanup() {
+  if [ -n "$SEARXNG_PID" ]; then
+    kill "$SEARXNG_PID" 2>/dev/null || true
+    wait "$SEARXNG_PID" 2>/dev/null || true
+  fi
   if [ -n "$WITHOUTBG_PID" ]; then
     kill "$WITHOUTBG_PID" 2>/dev/null || true
     wait "$WITHOUTBG_PID" 2>/dev/null || true
@@ -111,6 +151,8 @@ if [ "${IMAGE_PROCESSOR_WITHOUTBG:-0}" = 1 ] && [ -z "${WITHOUTBG_PROCESSOR_URL:
   fi
   echo "withoutBG v4 cục bộ sẵn sàng trên cổng $WITHOUTBG_PORT."
 fi
+
+start_mip_search
 
 echo "Website: http://localhost:$WEB_PORT"
 echo "Nhấn Ctrl+C để dừng."

@@ -50,6 +50,8 @@ type previewProduct struct {
 	SourceImages           []string                       `json:"source_images"`
 	ImageGallery           []images.GalleryImage          `json:"image_gallery"`
 	DocumentURLs           []string                       `json:"document_urls"`
+	PrimaryDocumentURL     *string                        `json:"primary_document_url"`
+	ManufacturerSourceURL  *string                        `json:"manufacturer_source_url"`
 	ManufacturerSources    []string                       `json:"manufacturer_sources"`
 	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
 	Parts                  []catalogPart                  `json:"product_parts"`
@@ -155,6 +157,9 @@ func (service *Service) previewItem(w http.ResponseWriter, r *http.Request, db *
 	_ = json.Unmarshal([]byte(notesJSON), &item.ReviewNotes)
 	_ = json.Unmarshal([]byte(categoriesJSON), &item.CategoryPath)
 	_ = json.Unmarshal([]byte(sourcesJSON), &item.ManufacturerSources)
+	if len(item.ManufacturerSources) > 0 {
+		item.ManufacturerSourceURL = &item.ManufacturerSources[0]
+	}
 	_ = json.Unmarshal([]byte(partsJSON), &item.Parts)
 	_ = json.Unmarshal([]byte(referencesJSON), &item.ManufacturerReferences)
 
@@ -172,9 +177,13 @@ func (service *Service) previewItem(w http.ResponseWriter, r *http.Request, db *
 	item.OriginalCopy = snapshot.Product.Description
 	item.SourceImages = append([]string{snapshot.Product.ImageURL}, snapshot.Product.ImageURLs...)
 	item.SourceImages = append(item.SourceImages, sourceSnapshot.Product.ImageURLs...)
-	if json.Unmarshal([]byte(docsJSON), &item.DocumentURLs) != nil {
+	_ = json.Unmarshal([]byte(docsJSON), &item.DocumentURLs)
+	if len(item.DocumentURLs) == 0 {
 		links := append(append([]string{}, snapshot.Product.Documents...), sourceSnapshot.Product.Documents...)
 		item.DocumentURLs = normalizeDocumentURLs(item.SourceURL, links)
+	}
+	if len(item.DocumentURLs) > 0 {
+		item.PrimaryDocumentURL = &item.DocumentURLs[0]
 	}
 	if len(item.Specs) == 0 {
 		item.Specs = snapshot.Product.Specs

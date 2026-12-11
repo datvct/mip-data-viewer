@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,9 @@ import (
 )
 
 const postgresSchema = "crawl_catalog"
+
+//go:embed cms_export.sql
+var cmsProductsView string
 
 // postgresPool is called under dbMu so requests share one pool and one schema.
 func (service *Service) postgresPool(ctx context.Context) (*sql.DB, error) {
@@ -89,7 +93,10 @@ func initPostgresCatalog(ctx context.Context, db *sql.DB) error {
 	if err := backfillProductDetails(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "CREATE OR REPLACE VIEW "+publishableProducts+"CREATE OR REPLACE VIEW "+websiteProducts); err != nil {
+	if _, err := tx.ExecContext(ctx, "CREATE OR REPLACE VIEW "+postgresPublishableProducts+"CREATE OR REPLACE VIEW "+websiteProducts); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, cmsProductsView); err != nil {
 		return err
 	}
 	return tx.Commit()

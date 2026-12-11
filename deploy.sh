@@ -8,6 +8,7 @@ set -e
 cd "$(dirname "$0")"
 
 command -v docker >/dev/null || { echo "Chưa cài Docker: https://docs.docker.com/engine/install/"; exit 1; }
+docker compose version >/dev/null || { echo "Chưa có Docker Compose v2."; exit 1; }
 
 if [ -d .git ] && git remote | grep -q .; then
   echo "== Lấy code mới"
@@ -15,12 +16,24 @@ if [ -d .git ] && git remote | grep -q .; then
 fi
 
 mkdir -p viewer/data/sites DUM_MIP
-[ -f .env ] || cp .env.example .env
+if [ ! -f .env ]; then
+  (umask 077; cp .env.example .env)
+fi
+docker compose config --quiet
+if docker compose config --services | grep -qx catalog-postgres; then
+  if ! docker compose config --environment | grep -Eq '^CATALOG_POSTGRES_PASSWORD=.+'; then
+    echo "Điền CATALOG_POSTGRES_PASSWORD trong .env để khởi động PostgreSQL của catalog." >&2
+    exit 1
+  fi
+fi
 
 # đọc .env (chỉ các dòng KEY=VALUE)
 DOMAIN=$(grep -E '^DOMAIN=' .env | tail -1 | cut -d= -f2- | sed -E 's#^https?://##; s#/+$##')
 export DOMAIN   # bỏ https:// nếu lỡ điền
 ADMIN_PASSWORD=$(grep -E '^ADMIN_PASSWORD=' .env | tail -1 | cut -d= -f2-)
+PORT=${PORT:-$(grep -E '^PORT=' .env | tail -1 | cut -d= -f2-)}
+PORT=${PORT:-8765}
+export PORT
 
 if [ ! -f viewer/data/users.json ] && [ -z "$ADMIN_PASSWORD" ]; then
   echo "== Chưa có mật khẩu quản trị. Nhập mật khẩu (ít nhất 8 ký tự):"
@@ -31,16 +44,15 @@ fi
 
 if [ -n "$DOMAIN" ]; then
   echo "== Chạy với HTTPS tại https://$DOMAIN"
-  BIND=127.0.0.1 VIEWER_PORT=8764 TRUST_PROXY=1 docker compose --profile https up -d --build
+  BIND=127.0.0.1 VIEWER_PORT=8764 TRUST_PROXY=1 docker compose --profile https up -d --build --wait --wait-timeout 300
 else
   echo "== Chạy không có tên miền (mạng LAN)"
-  docker compose up -d --build
+  VIEWER_PORT="${VIEWER_PORT:-$PORT}" docker compose up -d --build --wait --wait-timeout 300
 fi
 
 n=$(ls viewer/data/sites/*.db 2>/dev/null | wc -l | tr -d ' ')
 echo
-PORT=$(grep -E '^PORT=' .env | tail -1 | cut -d= -f2-); PORT=${PORT:-8765}
-if [ -n "$DOMAIN" ]; then echo "Xong. Website: https://$DOMAIN  (trong mạng LAN: http://<IP-máy-chủ>:$PORT)"; else echo "Xong. Website: http://<IP-máy-chủ>:$PORT"; fi
+if [ -n "$DOMAIN" ]; then echo "Xong. Website: https://$DOMAIN  (trong mạng LAN: http://<IP-máy-chủ>:$PORT)"; else echo "Xong. Website: http://<IP-máy-chủ>:${VIEWER_PORT:-$PORT}"; fi
 echo "Đang có $n website đã nạp dữ liệu."
 if [ "$n" = "0" ]; then echo "Chưa có dữ liệu: copy viewer/data/sites/*.db từ máy cũ lên, hoặc tải dump lên ở mục Nạp dữ liệu."; fi
 if [ -n "${CATALOG_N8N_WEBHOOK_URL:-}" ] || grep -Eq "^CATALOG_N8N_WEBHOOK_URL=[[:space:]]*['\"]?https?://" .env; then

@@ -210,13 +210,14 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 	}
 	const expectedDocuments = `["https://manufacturer.test/XP-24.pdf","https://fixture.test/pdf/manual.pdf?download=1"]`
 	const expectedDetails = `[{"key":"model","name":"Model","value":"XP‑24"},{"key":"origin","name":"Xuất xứ","value":"Trung Quốc"},{"key":"manufacturer","name":"Hãng sản xuất","value":"Tonghui"},{"key":"warranty","name":"Bảo hành","value":"12 tháng"}]`
-	var title, specs, image, snapshot, documents, details string
-	if err := db.QueryRow("SELECT title,specifications_json,image_url,source_snapshot_json,document_urls_json,product_details_json FROM publishable_products").
-		Scan(&title, &specs, &image, &snapshot, &documents, &details); err != nil ||
+	var title, specs, image, snapshot, documents, details, primaryDocument, manufacturerSource string
+	if err := db.QueryRow("SELECT title,specifications_json,image_url,source_snapshot_json,document_urls_json,product_details_json,primary_document_url,manufacturer_source_url FROM publishable_products").
+		Scan(&title, &specs, &image, &snapshot, &documents, &details, &primaryDocument, &manufacturerSource); err != nil ||
 		title != strings.TrimSpace(draft.Title) || !strings.Contains(specs, "24 V") || image != "https://minio.test/ok.webp" ||
 		!strings.Contains(snapshot, "Tên gốc XP-24") || !strings.Contains(snapshot, "https://fixture.test/xp-24") ||
-		documents != expectedDocuments || details != expectedDetails {
-		t.Fatalf("publishable output title=%q specs=%s image=%q documents=%s details=%s snapshot=%s err=%v", title, specs, image, documents, details, snapshot, err)
+		documents != expectedDocuments || details != expectedDetails || primaryDocument != "https://manufacturer.test/XP-24.pdf" ||
+		manufacturerSource != primaryDocument {
+		t.Fatalf("publishable output title=%q specs=%s image=%q documents=%s primary=%q manufacturer=%q details=%s snapshot=%s err=%v", title, specs, image, documents, primaryDocument, manufacturerSource, details, snapshot, err)
 	}
 	mustExecCatalogSQL(t, db, "UPDATE products SET document_urls_json=NULL,product_details_json=NULL WHERE product_key='ok'")
 	if err := initSQLiteCatalog(ctx, db); err != nil {

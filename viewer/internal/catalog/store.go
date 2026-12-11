@@ -54,7 +54,7 @@ const publishableCatalogRow = `content_status='ready' AND image_status='ready'
 	AND TRIM(COALESCE(meta_description,''))<>''
 	AND (LOWER(processed_image_url) LIKE 'https://_%' OR LOWER(processed_image_url) LIKE 'http://_%')`
 
-const publishableProducts = `publishable_products AS
+const publishableProductColumns = `publishable_products AS
 	SELECT product_key, site, source_id, content_id, source_url, sku, brand, category,
 		title, description, short_description, seo_title, meta_description,
 		specifications_json, processed_image_url AS image_url, source_snapshot_json, website_category_path_json,
@@ -64,8 +64,18 @@ const publishableProducts = `publishable_products AS
 		COALESCE(manufacturer_sources_json,'[]') AS manufacturer_sources_json,
 		COALESCE(product_parts_json,'[]') AS product_parts_json,
 		COALESCE(manufacturer_references_json,'[]') AS manufacturer_references_json,
-		COALESCE(source_parts_json,'[]') AS source_parts_json
-	FROM products WHERE current=1 AND ` + publishableCatalogRow + `;`
+		COALESCE(source_parts_json,'[]') AS source_parts_json,`
+
+const publishableProductFilter = ` FROM products WHERE current=1 AND ` + publishableCatalogRow + `;`
+
+const publishableProducts = publishableProductColumns +
+	` CASE WHEN json_valid(document_urls_json) THEN json_extract(document_urls_json,'$[0]') END AS primary_document_url,
+	CASE WHEN json_valid(manufacturer_sources_json) THEN json_extract(manufacturer_sources_json,'$[0]') END AS manufacturer_source_url` +
+	publishableProductFilter
+
+const postgresPublishableProducts = publishableProductColumns +
+	` (NULLIF(document_urls_json,'')::jsonb ->> 0) AS primary_document_url,
+	(NULLIF(manufacturer_sources_json,'')::jsonb ->> 0) AS manufacturer_source_url` + publishableProductFilter
 
 const websiteMetadataComplete = `COALESCE(website_category_path_json,'[]')<>'[]'
 	AND TRIM(sku)<>'' AND TRIM(brand)<>''`
@@ -102,6 +112,7 @@ type catalogManufacturerSpec struct {
 
 type catalogManufacturerReference struct {
 	DownloadPage   string                    `json:"download_page,omitempty"`
+	IsPDF          bool                      `json:"is_pdf,omitempty"`
 	URL            string                    `json:"url"`
 	Title          string                    `json:"title"`
 	Facts          string                    `json:"facts"`
@@ -129,6 +140,8 @@ type catalogContentResult struct {
 	Snapshot               *catalogProductSnapshot        `json:"-"`
 	refresh                bool
 	checkedDocuments       []string
+	manufacturerCandidates []string
+	alternativeDocuments   []string
 }
 
 func (input catalogContentResult) valid() bool {
@@ -504,7 +517,8 @@ func updateCatalogContent(ctx context.Context, db catalogContentWriter, input ca
 		if input.checkedDocuments != nil {
 			documents = documentURLsJSON("", input.checkedDocuments)
 		} else {
-			documents = documentURLsJSON(input.Snapshot.Source.URL, append(append([]string{}, officialSources...), input.Snapshot.Product.Documents...))
+			ordered, _ := json.Marshal(preferredCatalogDocuments(input.Snapshot.Source.URL, input.Snapshot.Product.Documents, officialSources, references))
+			documents = string(ordered)
 		}
 		details = sourceProductDetailsJSON(input.Snapshot.Product.productDetails())
 		sourceParts = sourcePartsJSON(input.Snapshot.Product.SourceParts)

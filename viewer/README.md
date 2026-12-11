@@ -115,6 +115,26 @@ phẩm đang chờ và 400 lượt cho 2.000 sản phẩm. Mỗi sản phẩm c�
 lượt biên tập riêng. Nếu tra cứu lỗi hoặc thiếu tài liệu đủ căn cứ, lượt biên tập
 dùng JSON ban đầu. Viewer mặc định nghỉ 500 ms giữa các lô.
 
+Khi dump MIP có kết quả tra cứu trong `ManufacturerLookup.sources`, viewer
+ghép chúng theo `Content.id` và gửi tối đa 4 URL mỗi sản phẩm. Nếu đã map link
+trong n8n, truyền `manufacturer_candidate_urls` ở mỗi phần tử `items` hoặc
+bên trong `product`. Mảng nhận chuỗi URL HTTPS hoặc object có trường `url`.
+Workflow ưu tiên mở các URL này để kiểm tra hãng và model, rồi tìm thêm khi
+nguồn chưa đủ. Node tra cứu gửi thêm tối đa 2 link tài liệu crawl sau khi bỏ
+trùng, dùng ngữ cảnh web thấp và giới hạn 5 lượt công cụ nếu có ít nhất 2 URL
+gợi ý, hoặc 6 lượt khi thiếu link. Xem `body.usage.input_tokens` và
+`body.usage.output_tokens` của node **Tìm tài liệu chính hãng** để đo chi phí.
+Link đã xác minh được lưu trong **Nguồn tham khảo** và **Tài liệu**
+của sản phẩm. Khi thiếu file hãng, workflow có thể tìm tối đa hai PDF đúng hãng
+và model trên website nhà phân phối, đại lý hoặc kho tài liệu. Viewer kiểm tra
+file còn tải được rồi thêm vào **Tài liệu**. Link từ dữ liệu crawl tiếp tục làm
+nguồn dự phòng.
+
+Các link đã lưu từ **Nguồn hãng → Tra cứu trong ứng dụng** hoặc từ lượt quét
+nguồn hãng cũng được đưa vào danh sách gợi ý khi chạy Full Site Catalog cho
+sản phẩm tương ứng. Ưu tiên trang sản phẩm và PDF đã tìm được. Để cập nhật
+sản phẩm đã xử lý, dùng **Tìm tài liệu hãng và biên tập** trong **Xem trước catalog**.
+
 Trong **Xem trước catalog**, mở sản phẩm đã có trong catalog rồi dùng nút
 **Tìm tài liệu hãng và biên tập** để cập nhật riêng nội dung của sản phẩm đó.
 
@@ -178,12 +198,40 @@ Trong PostgreSQL, dùng `crawl_catalog.products` để rà tất cả kết qu�
 
 #### Dữ liệu cho website mới
 
+CMS dùng PostgreSQL có thể đọc `crawl_catalog.cms_products`. View dùng cùng
+tập sản phẩm sẵn sàng xuất với `publishable_products` và trả các mảng JSON
+trực tiếp, gồm `category_path`, `specifications`, `product_details`,
+`product_parts`, `image_urls`, `manufacturer_references` và `documents`.
+Mỗi mục trong `documents` có `url`, `title`, `kind`, `source`, `is_pdf`
+và `is_primary`. `download_page` xuất hiện khi catalog có trang tải của
+tài liệu. `source=MANUFACTURER` lấy từ nguồn hãng đã đối chiếu.
+
+```sql
+SELECT product_key, sync_fingerprint, title, manufacturer_source_url,
+       primary_document_url, documents, product_details, product_parts, image_urls
+FROM crawl_catalog.cms_products
+WHERE site = $1
+ORDER BY source_id, product_key;
+```
+
+Dùng `product_key` để ghép sản phẩm và lưu `sync_fingerprint` sau khi đồng bộ
+thành công. Mã thay đổi khi dữ liệu xuất thay đổi, kể cả ảnh, tài liệu, linh kiện
+hoặc bảo hành. Bộ nhập và tác vụ kiểm tra thay đổi của CMS cần đọc cùng view.
+Khi có `documents`, dùng mảng này để hiển thị tên, loại và nguồn tài liệu.
+Nút mở tài liệu dùng `primary_document_url`, còn nút nguồn hãng dùng
+`manufacturer_source_url`.
+
 Đọc `crawl_catalog.website_products` để lấy các sản phẩm đã đủ nội dung, ảnh,
 mã hàng, thương hiệu và danh mục website. Trường `category` giữ nhãn nguồn.
 `website_category_path_json` là mảng các cấp danh mục, mỗi cấp có `name` và
 `slug`, theo thứ tự từ nhóm đến danh mục con.
-`document_urls_json` là danh sách URL tài liệu theo sản phẩm. Link chính hãng
-đã đối chiếu được ưu tiên trước các link thu thập từ trang nguồn. Trang
+`primary_document_url` là link ưu tiên cho nút tải hoặc xem tài liệu, có trong
+`website_products` và phản hồi chi tiết của **Xem trước catalog**. Catalog ưu
+tiên datasheet PDF chính hãng đã kiểm tra, sau đó là PDF khác của hãng, PDF
+đã đối chiếu từ bên thứ ba, link tài liệu crawl và trang sản phẩm hãng.
+Trường này rỗng (SQL `NULL`)
+khi sản phẩm chưa có link.
+`document_urls_json` vẫn cung cấp danh sách URL tài liệu theo sản phẩm. Trang
 **Xem trước catalog** hiển thị danh sách dưới mục **Tài liệu đính kèm**.
 Workflow tự lấy hãng từ thông tin sản phẩm hoặc nhận diện từ tiêu đề khi thiếu.
 Link tìm kiếm chỉ được thêm khi công cụ đã mở tài liệu và đối chiếu đúng model.
@@ -193,6 +241,10 @@ từ bảng thông số và metadata nguồn. Thời hạn, điều kiện bảo
 được giữ thành mục riêng khi có. Mỗi mục có `key`, `name` và `value`.
 Model và mã hàng được lưu riêng. Bảng thông số đầy đủ nằm trong `specifications_json`.
 `manufacturer_sources_json` chứa các URL chính hãng dùng để biên tập.
+`manufacturer_source_url` là một URL hãng đã xác minh để CMS dùng trực tiếp,
+ưu tiên datasheet, PDF khác của hãng, sau đó đến trang hãng. Trường này có
+trong `website_products` và phản hồi chi tiết catalog, trả `NULL` khi chưa có
+nguồn hãng đã xác minh.
 `manufacturer_references_json` lưu tiêu đề, URL, ghi chú, bảng thông số có
 ngữ cảnh model hoặc điều kiện đo và linh kiện theo từng tài liệu hãng. Bảng
 **Thông số từ tài liệu hãng** trong trang xem trước dùng trường này.
@@ -219,7 +271,7 @@ Số lượng hàng lấy từ hệ thống kho của website đích.
 SELECT product_key, sku, brand, website_category_path_json::jsonb AS category_path,
        title, description, short_description, seo_title, meta_description, image_url,
        specifications_json::jsonb AS specifications,
-       document_urls_json::jsonb AS document_urls,
+       manufacturer_source_url, primary_document_url, document_urls_json::jsonb AS document_urls,
        processed_image_urls_json::jsonb AS image_urls,
        product_details_json::jsonb AS product_details,
        manufacturer_sources_json::jsonb AS manufacturer_sources,

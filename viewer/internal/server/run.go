@@ -66,7 +66,13 @@ func Run(assets fs.FS) {
 		os.Getenv("IMAGE_PROCESSOR_URL"), os.Getenv("WITHOUTBG_PROCESSOR_URL"),
 	)
 	productImages := images.New(sources, processor, *baseDir, *dumpsDir, accounts.IsAdmin)
-	catalogs := catalog.New(sources, productImages, *baseDir, accounts.IsAdmin)
+	catalogs := catalog.New(sources, productImages, *baseDir, accounts.IsAdmin, manufacturer)
+	catalogInit, cancelCatalogInit := context.WithTimeout(context.Background(), 2*time.Minute)
+	err = catalogs.InitializePostgres(catalogInit)
+	cancelCatalogInit()
+	if err != nil {
+		log.Fatalf("Không khởi tạo được PostgreSQL cho catalog: %v", err)
+	}
 	importer := ingest.New(sources, *baseDir, *dumpsDir, *pythonBin)
 
 	mux := http.NewServeMux()

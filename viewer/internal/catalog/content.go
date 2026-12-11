@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,15 +15,17 @@ import (
 )
 
 type catalogEvidence struct {
-	Title       string                 `json:"title"`
-	SKU         string                 `json:"sku"`
-	Brand       string                 `json:"brand"`
-	Category    string                 `json:"category"`
-	Description string                 `json:"description"`
-	SourceBody  string                 `json:"source_body,omitempty"`
-	Specs       []catalogSpec          `json:"specifications"`
-	SourceParts []catalogSourceParts   `json:"source_product_parts,omitempty"`
-	Details     []catalogProductDetail `json:"product_details,omitempty"`
+	Title             string                 `json:"title"`
+	SKU               string                 `json:"sku"`
+	Brand             string                 `json:"brand"`
+	Category          string                 `json:"category"`
+	Description       string                 `json:"description"`
+	SourceBody        string                 `json:"source_body,omitempty"`
+	Specs             []catalogSpec          `json:"specifications"`
+	SourceParts       []catalogSourceParts   `json:"source_product_parts,omitempty"`
+	Details           []catalogProductDetail `json:"product_details,omitempty"`
+	TableMarkers      []string               `json:"table_markers,omitempty"`
+	descriptionTables []string
 }
 
 type catalogCleanSource struct {
@@ -116,6 +119,7 @@ func (service *Service) loadEvidence(site string, item catalogWorkItem) (catalog
 	snapshot.sourceRecord = d
 	evidence.SourceParts = snapshot.Product.SourceParts
 	evidence.Details = snapshot.Product.productDetails()
+	evidence.prepareDescriptionTables(body)
 	if path := snapshot.Product.WebsiteCategoryPath; len(path) > 0 {
 		labels := make([]string, len(path))
 		for i, node := range path {
@@ -243,6 +247,15 @@ func (service *Service) processContentBatch(ctx, pause context.Context, db *cata
 			results = append(results, result)
 			continue
 		}
+		if service.manufacturer != nil {
+			candidates, err := service.manufacturer.CatalogCandidateURLs(pause, snapshot.sourceRecord)
+			if err != nil {
+				log.Printf("Đọc kết quả tra nguồn hãng %s/%d: %v", site, item.SourceID, err)
+			} else {
+				urls := normalizeDocumentURLs("", append(candidates, snapshot.Product.ManufacturerCandidateURLs...))
+				snapshot.Product.ManufacturerCandidateURLs = urls[:min(4, len(urls))]
+			}
+		}
 		result.Specs = snapshot.Product.Specs
 		result.Snapshot = &snapshot
 		id := strconv.FormatInt(item.ID, 10)
@@ -261,7 +274,7 @@ func (service *Service) processContentBatch(ctx, pause context.Context, db *cata
 		if err == nil {
 			var written []catalogContentResult
 			written, retry, err = resultsFromDrafts(requests, queued, drafts)
-			checkCatalogDocuments(ctx, written)
+			checkCatalogDocuments(ctx, written, service.manufacturer)
 			results = append(results, written...)
 			for _, result := range written {
 				succeeded = succeeded || result.Status == "draft"
@@ -328,8 +341,11 @@ func resultsFromDrafts(requests []catalogDispatchInput, queued map[string]catalo
 		result.ShortDescription, result.SEOTitle, result.MetaDescription = draft.ShortDescription, draft.SEOTitle, draft.MetaDescription
 		result.ReviewNotes = draft.ReviewNotes
 		result.ManufacturerSources, result.Parts = draft.ManufacturerSources, draft.Parts
+		result.manufacturerCandidates = draft.ManufacturerCandidates
+		result.alternativeDocuments = draft.AlternativeDocuments
 		result.ManufacturerReferences = draft.ManufacturerReferences
 		if result.Status == "draft" && result.valid() {
+			result.Description = request.Evidence.restoreDescriptionTables(result.Description)
 			succeeded++
 		} else {
 			result.Status, result.Error = "error", message

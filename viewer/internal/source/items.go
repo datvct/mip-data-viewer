@@ -120,6 +120,26 @@ func (store *Store) Item(p map[string]string) (M, error) {
 		db.QueryRow(`SELECT title, url FROM content WHERE id = ?`, dupOf).Scan(&t, &u)
 		d["dup_title"], d["dup_url"] = t.String, u.String
 	}
+	if cid, _ := d["cid"].(string); d["kind"] == "product" && cid != "" {
+		rows, err := db.Query(`SELECT url FROM manufacturer_lookup_links WHERE content_id = ?
+			ORDER BY priority DESC, updated_at DESC, url LIMIT 4`, cid)
+		if err != nil && !strings.Contains(err.Error(), "no such table: manufacturer_lookup_links") {
+			return nil, err
+		}
+		if err == nil {
+			links, err := scanRows(rows)
+			if err != nil {
+				return nil, err
+			}
+			urls := make([]string, 0, len(links))
+			for _, link := range links {
+				urls = append(urls, link["url"].(string))
+			}
+			if len(urls) > 0 {
+				d["manufacturer_candidate_urls"] = urls
+			}
+		}
+	}
 	return d, nil
 }
 

@@ -1,16 +1,25 @@
 # Deploy website xem dữ liệu crawl bằng Docker
 
-Máy chủ chỉ cần cài **Docker** (có sẵn `docker compose`) và **git**. Không cần cài Go hay Python.
+Máy chủ chỉ cần **Docker**, **Docker Compose v2.20+** và **git**. Để CMS đọc
+catalog, dùng PostgreSQL của Compose hoặc một PostgreSQL có sẵn.
 
 ## Lần đầu
 
 ```bash
 git clone <địa-chỉ-repo> db-crawl
 cd db-crawl
-cp .env.example .env        # sửa .env: điền DOMAIN nếu có tên miền (để trống = dùng trong mạng LAN)
+umask 077
+cp .env.example .env
 ```
 
-Chuyển dữ liệu từ máy cũ lên (dữ liệu không nằm trong git):
+Trong `.env`, giữ `COMPOSE_PROFILES=catalog-postgres`, điền
+`CATALOG_POSTGRES_PASSWORD` và để trống `CATALOG_DATABASE_URL` nếu dùng
+database đi kèm. Điền `DOMAIN` nếu muốn dùng HTTPS. Để xử lý nội dung và ảnh
+catalog, điền `CATALOG_N8N_WEBHOOK_URL`, `CATALOG_N8N_TOKEN` và cấu hình
+S3/MinIO trỏ tới bucket hiện có. `CATALOG_JOB_TOKEN` dùng khi hệ thống khác
+chủ động gọi API khởi chạy catalog.
+
+Chuyển dữ liệu từ máy cũ lên nếu muốn dùng lại dữ liệu đã nạp:
 
 ```bash
 # chạy trên máy cũ
@@ -37,11 +46,8 @@ Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
 ./deploy.sh      # git pull + build lại; dữ liệu và mật khẩu giữ nguyên
 ```
 
-Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặc định cho chế
-độ tách nền. Lần build chưa có cache cần kết nối Hugging Face để tải và kiểm
-tra model CPU. Trọng số nằm trong image Docker. Khi khởi động, dịch vụ nạp
-model ở chế độ offline và chỉ báo healthy sau khi nạp thành công. Nếu build
-hoặc khởi động gặp lỗi, kiểm tra mạng, dung lượng đĩa, RAM và log
+Compose chạy **withoutBG v4** trong dịch vụ riêng và dùng nó làm mặc định cho
+chế độ tách nền. Lần xử lý đầu có thể cần tải trọng số. Nếu gặp lỗi, xem
 `docker compose logs --tail=100 withoutbg`.
 
 Nếu proxy Go gặp lỗi kết nối, build viewer sẽ thử lấy module từ kho mã nguồn.
@@ -49,13 +55,48 @@ Có thể dùng `GO_BUILD_GOPROXY=direct docker compose build viewer` để lấ
 tiếp từ kho mã nguồn ngay từ đầu. Các phiên bản và checksum vẫn theo `go.sum`.
 
 
-## Catalog và n8n
+## PostgreSQL và CMS
 
-`./deploy.sh` cập nhật viewer, gồm phần kiểm tra link tài liệu hãng và nút tải PDF.
-Container viewer cần truy cập được trang hãng và CDN lưu tài liệu qua HTTP(S).
-Đặt `CATALOG_DATABASE_URL` trong `.env` bằng địa chỉ PostgreSQL mà container
-viewer truy cập được. Nếu dùng dịch vụ PostgreSQL của Compose, dùng host
-`catalog-postgres:5432` trong URL và chạy `COMPOSE_PROFILES=catalog-postgres ./deploy.sh`.
+Khi profile `catalog-postgres` được bật trong `.env`, Compose chạy PostgreSQL 16
+với database và user `catalog`. Viewer tự kết nối qua
+`catalog-postgres:5432` và tạo schema `crawl_catalog`, gồm view
+`crawl_catalog.cms_products`, ngay khi khởi động.
+
+- CMS chạy trực tiếp trên cùng máy chủ dùng `127.0.0.1:5433` theo mặc định.
+- CMS chạy trong Docker trên cùng máy chủ cần tham gia mạng Compose của
+  db-crawl để dùng `catalog-postgres:5432`.
+- Với PostgreSQL có sẵn, bỏ `catalog-postgres` khỏi `COMPOSE_PROFILES` và đặt
+  `CATALOG_DATABASE_URL` bằng địa chỉ truy cập được từ container viewer.
+  Viewer cần quyền tạo hoặc cập nhật schema `crawl_catalog` và các view.
+  CMS đọc `crawl_catalog.cms_products` bằng tài khoản có quyền truy cập schema
+  và quyền `SELECT` trên view.
+
+Để kiểm tra database đi kèm sau deploy:
+
+```bash
+docker compose exec -T catalog-postgres psql -U catalog -d catalog \
+  -c 'SELECT site, count(*) FROM crawl_catalog.cms_products GROUP BY site;'
+```
+
+**Chuyển catalog đã xử lý** bằng bản dump PostgreSQL. Tạo dump từ database cũ,
+chép file lên server mới rồi khôi phục vào database mới trước khi chạy viewer.
+
+```bash
+# Máy cũ, dùng URL PostgreSQL của catalog cũ
+pg_dump "$OLD_CATALOG_DATABASE_URL" --format=custom --schema=crawl_catalog \
+  --no-owner --no-privileges --file=../catalog.dump
+
+# Server mới, sau khi đã điền .env và chép catalog.dump lên
+docker compose up -d --wait catalog-postgres
+docker compose exec -T catalog-postgres pg_restore --no-owner --no-privileges \
+  --exit-on-error -U catalog -d catalog < ../catalog.dump
+./deploy.sh
+```
+
+## Full Site Catalog và n8n
+
+Container viewer cần truy cập được n8n, trang hãng, CDN tài liệu và MinIO
+đã cấu hình. API key OpenAI nằm trong credential của n8n.
 
 Khi file [`workflows/n8n-full-site-catalog.json`](workflows/n8n-full-site-catalog.json)
 thay đổi, cập nhật workflow **Full Site Catalog** trên n8n server và publish
@@ -78,6 +119,12 @@ container viewer truy cập được. Khi chạy local, mặc định là
 `http://127.0.0.1:8888`. Các nút mở Google trong trình duyệt vẫn dùng được
 khi SearXNG chưa chạy hoặc đang gặp CAPTCHA. Có thể dán trực tiếp link trang
 sản phẩm vào tab **Nguồn hãng** để đọc tài liệu trên trang đó.
+
+Nếu đã thiết lập `npm run dev:search` trong MIP, thêm
+`MIP_SEARCH_DIR=/duong/dan/den/mip` vào `.env` của db-crawl. Khi chạy
+`./run-local.sh`, viewer sẽ dùng lại SearXNG ở cổng `8888` hoặc khởi động
+SearXNG từ MIP nếu cổng đó chưa có dịch vụ. Có thể đặt `SEARXNG_URL` để
+dùng một máy chủ tìm kiếm khác.
 
 Viewer đọc HTML trước rồi dùng Playwright + Chromium để mở các mục tài
 liệu nếu HTML chưa có link khớp mã thiết bị. Dockerfile cài Chromium khi
@@ -102,11 +149,15 @@ docker compose down                                             # dừng hẳn
 | Trên máy chủ | Nội dung |
 |---|---|
 | `viewer/data/sites/*.db` | dữ liệu đã nạp, website đọc từ đây |
+| `viewer/data/manufacturer.db` | kết quả tra cứu và quét nguồn hãng |
 | `viewer/data/groups.json` | nhóm ngành đang dùng (mục Nạp dữ liệu sửa file này) |
 | `viewer/data/users.json`, `.session-secret` | mật khẩu (đã băm) và khoá đăng nhập |
+| volume `catalog_postgres_data` | catalog đã xử lý và các view cho CMS khi dùng PostgreSQL đi kèm |
 | `DUM_MIP/<site>/` | file dump; dump tải lên ở mục Nạp dữ liệu cũng lưu vào đây |
 
-Sao lưu: chép `viewer/data/` (và `DUM_MIP/` nếu muốn nạp lại được).
+Sao lưu `viewer/data/`, dump PostgreSQL của schema `crawl_catalog` và
+`DUM_MIP/` nếu muốn nạp lại từ dữ liệu gốc. Giữ các object ảnh trong bucket
+để các URL đã lưu vẫn truy cập được.
 
 **Lưu ý về nhóm ngành:** lần chạy đầu, `viewer/groups.json` trong code được chép sang `viewer/data/groups.json`, từ đó website dùng bản trong `data/`. Nếu sửa `viewer/groups.json` trong code và muốn áp dụng lên máy chủ: chép đè `viewer/data/groups.json` rồi `docker compose restart viewer`.
 

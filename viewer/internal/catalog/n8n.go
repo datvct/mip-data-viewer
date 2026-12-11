@@ -44,6 +44,8 @@ type catalogDraft struct {
 	MetaDescription        string                         `json:"meta_description"`
 	ReviewNotes            []string                       `json:"review_notes"`
 	ManufacturerSources    []string                       `json:"manufacturer_sources"`
+	ManufacturerCandidates []string                       `json:"manufacturer_candidates"`
+	AlternativeDocuments   []string                       `json:"alternative_documents"`
 	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
 	Parts                  []catalogPart                  `json:"product_parts"`
 }

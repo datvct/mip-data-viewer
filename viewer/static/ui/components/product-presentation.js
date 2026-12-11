@@ -17,12 +17,15 @@ function img(src, alt = '') {
 
 function renderMarkdown(md) {
   if (!md) return '<p class="muted">Không có nội dung dạng văn bản.</p>';
+  // Preserve code, links and explicit Markdown strikethrough.
+  const text = md.replace(/(`+)[\s\S]*?\1|https?:\/\/[^\s<>()]+|(?<=\]\()[^\s)]+|(?<=\d(?:[ \t]*[a-zµμ℃°Ω%]{1,8})?)([ \t]*~[ \t]*)(?=[+−-]?\d)/gi,
+    (match, _code, rangeSeparator) => rangeSeparator ? '–' : match);
   if (window.marked && window.DOMPurify) {
-    const html = window.marked.parse(md, { breaks: true, gfm: true });
+    const html = window.marked.parse(text, { breaks: true, gfm: true });
     const clean = window.DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'iframe'] });
     return `<div class="prose">${clean}</div>`;
   }
-  return `<pre class="raw">${esc(md)}</pre>`;
+  return `<pre class="raw">${esc(text)}</pre>`;
 }
 
 const LANGS = { vi: 'Tiếng Việt', en: 'Tiếng Anh', ko: 'Tiếng Hàn', ja: 'Tiếng Nhật', zh: 'Tiếng Trung', de: 'Tiếng Đức', fr: 'Tiếng Pháp', th: 'Tiếng Thái' };

@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"crawlviewer/internal/httpx"
 	"golang.org/x/net/html"
+	"golang.org/x/text/unicode/norm"
 )
 
 const documentBrowser = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
@@ -49,7 +52,7 @@ var documentClient = &http.Client{
 	},
 }
 
-func getCatalogDocument(ctx context.Context, rawURL, referer string, probe bool) (*http.Response, *bufio.Reader, bool) {
+func getCatalogDocument(ctx context.Context, client *http.Client, rawURL, referer string, probe bool) (*http.Response, *bufio.Reader, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil || !httpx.ValidPublicURL(req.URL) {
 		return nil, nil, false
@@ -62,7 +65,7 @@ func getCatalogDocument(ctx context.Context, rawURL, referer string, probe bool)
 	if probe {
 		req.Header.Set("Range", "bytes=0-1023")
 	}
-	res, err := documentClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -75,34 +78,45 @@ func getCatalogDocument(ctx context.Context, rawURL, referer string, probe bool)
 	return res, body, bytes.Equal(prefix, []byte("%PDF-"))
 }
 
-func catalogPDFLinks(page string, body io.Reader) []string {
-	var links []string
-	tokenizer := html.NewTokenizer(io.LimitReader(body, 2<<20))
-	for len(links) < 30 {
-		switch tokenizer.Next() {
-		case html.ErrorToken:
-			return normalizeDocumentURLs(page, links)
-		case html.StartTagToken, html.SelfClosingTagToken:
-			name, hasAttr := tokenizer.TagName()
-			if string(name) != "a" || !hasAttr {
+func catalogPDFLinks(page string, body io.Reader) []catalogManufacturerReference {
+	root, err := html.Parse(io.LimitReader(body, 2<<20))
+	if err != nil {
+		return nil
+	}
+	var links []catalogManufacturerReference
+	seen := make(map[string]bool)
+	for node := range root.Descendants() {
+		if node.Type != html.ElementNode || node.Data != "a" {
+			continue
+		}
+		for _, attr := range node.Attr {
+			if attr.Key != "href" || !catalogDocumentPDF(strings.TrimSpace(attr.Val)) {
 				continue
 			}
-			for {
-				key, value, more := tokenizer.TagAttr()
-				if string(key) == "href" {
-					parsed, err := url.Parse(strings.TrimSpace(string(value)))
-					if err == nil && strings.HasSuffix(strings.ToLower(parsed.Path), ".pdf") {
-						links = append(links, string(value))
-					}
-					break
-				}
-				if !more {
-					break
+			resolved := normalizeDocumentURLs(page, []string{attr.Val})
+			if len(resolved) == 0 || seen[resolved[0]] {
+				continue
+			}
+			link := resolved[0]
+			var text []string
+			for child := range node.Descendants() {
+				if child.Type == html.TextNode {
+					text = append(text, child.Data)
 				}
 			}
+			title := strings.Join(strings.Fields(strings.Join(text, " ")), " ")
+			links = append(links, catalogManufacturerReference{URL: link, Title: catalogText(title, 250)})
+			seen[link] = true
+			break
+		}
+		if len(links) == 30 {
+			break
 		}
 	}
-	return normalizeDocumentURLs(page, links)
+	slices.SortStableFunc(links, func(a, b catalogManufacturerReference) int {
+		return catalogPDFPriority(a.URL, a.Title) - catalogPDFPriority(b.URL, b.Title)
+	})
+	return links
 }
 
 type checkedCatalogPage struct {
@@ -111,19 +125,26 @@ type checkedCatalogPage struct {
 	downloads []catalogManufacturerReference
 }
 
-func checkCatalogPage(ctx context.Context, source string, limit int) checkedCatalogPage {
-	res, body, pdf := getCatalogDocument(ctx, source, "", false)
+func checkCatalogPage(ctx context.Context, source string, limit int, model string) checkedCatalogPage {
+	res, body, pdf := getCatalogDocument(ctx, documentClient, source, "", false)
 	if res == nil {
 		return checkedCatalogPage{}
 	}
 	defer res.Body.Close()
 	if pdf {
-		return checkedCatalogPage{valid: true, pdf: true}
+		return checkedCatalogPage{valid: model == "", pdf: true}
 	}
 	parsed, _ := url.Parse(source)
 	if strings.HasSuffix(strings.ToLower(parsed.Path), ".pdf") ||
 		!strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html") {
 		return checkedCatalogPage{}
+	}
+	if model != "" {
+		content, err := io.ReadAll(io.LimitReader(body, 2<<20))
+		if err != nil || !catalogPageMentionsModel(content, model) {
+			return checkedCatalogPage{}
+		}
+		body = bufio.NewReader(bytes.NewReader(content))
 	}
 	page := checkedCatalogPage{valid: true}
 	if limit == 0 {
@@ -136,20 +157,64 @@ func checkCatalogPage(ctx context.Context, source string, limit int) checkedCata
 			break
 		}
 		referer := res.Request.URL.String()
-		file, _, isPDF := getCatalogDocument(ctx, link, referer, true)
+		file, _, isPDF := getCatalogDocument(ctx, documentClient, link.URL, referer, true)
 		if file != nil {
 			file.Body.Close()
 		}
 		if isPDF {
-			page.downloads = append(page.downloads, catalogManufacturerReference{URL: link, DownloadPage: referer})
+			link.IsPDF, link.DownloadPage = true, referer
+			page.downloads = append(page.downloads, link)
 		}
 	}
 	return page
 }
 
-func checkCatalogDocuments(ctx context.Context, results []catalogContentResult) {
-	official := make(map[string]checkedCatalogPage)
-	original := make(map[string]checkedCatalogPage)
+var catalogModelWords = regexp.MustCompile(`[a-z0-9]+`)
+
+func catalogPageMentionsModel(content []byte, model string) bool {
+	words := func(s string) []string {
+		return catalogModelWords.FindAllString(strings.ReplaceAll(strings.ToLower(norm.NFKC.String(s)), "+", " plus "), -1)
+	}
+	target := strings.Join(words(model), "")
+	if len(target) < 4 || !strings.ContainsAny(target, "0123456789") {
+		return false
+	}
+	tokenizer := html.NewTokenizer(bytes.NewReader(content))
+	var visibleText strings.Builder
+	var hidden bool
+	for kind := tokenizer.Next(); kind != html.ErrorToken; kind = tokenizer.Next() {
+		switch kind {
+		case html.StartTagToken, html.EndTagToken:
+			name, _ := tokenizer.TagName()
+			if string(name) == "script" || string(name) == "style" {
+				hidden = kind == html.StartTagToken
+			}
+		case html.TextToken:
+			if !hidden {
+				visibleText.Write(tokenizer.Text())
+				visibleText.WriteByte(' ')
+			}
+		}
+	}
+	tokens := words(visibleText.String())
+	for start := range tokens {
+		candidate := ""
+		for i := start; i < len(tokens) && len(candidate) < len(target); i++ {
+			candidate += tokens[i]
+			if !strings.HasPrefix(target, candidate) {
+				break
+			}
+			if candidate == target {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkCatalogDocuments(ctx context.Context, results []catalogContentResult, manufacturer ManufacturerResearch) {
+	type probe struct{ source, expectedModel string }
+	official := make(map[probe]checkedCatalogPage)
 	for i := range results {
 		result := &results[i]
 		if result.Status != "draft" || result.Snapshot == nil {
@@ -157,56 +222,113 @@ func checkCatalogDocuments(ctx context.Context, results []catalogContentResult) 
 		}
 		itemCtx, cancel := context.WithTimeout(ctx, 14*time.Second)
 		var documents, sources []string
-		var downloads []catalogManufacturerReference
+		var downloads, pageDownloads []catalogManufacturerReference
+		var checks []probe
 		for _, source := range normalizeDocumentURLs("", result.ManufacturerSources) {
-			page, checked := official[source]
+			checks = append(checks, probe{source: source})
+		}
+		model := result.Snapshot.Product.SKU
+		for _, detail := range result.Snapshot.Product.productDetails() {
+			if detail.Key == "model" && strings.TrimSpace(detail.Value) != "" {
+				model = detail.Value
+				break
+			}
+		}
+		if model != "" {
+			for _, source := range normalizeDocumentURLs("", result.manufacturerCandidates) {
+				checks = append(checks, probe{source: source, expectedModel: model})
+			}
+		}
+		for _, check := range checks {
+			page, checked := official[check]
 			if !checked {
-				page = checkCatalogPage(itemCtx, source, 4)
+				page = checkCatalogPage(itemCtx, check.source, 4, check.expectedModel)
 				if itemCtx.Err() == nil {
-					official[source] = page
+					official[check] = page
 				}
 			}
 			if page.valid {
-				sources = append(sources, source)
+				sources = append(sources, check.source)
 				if page.pdf {
-					documents = append(documents, source)
-					downloads = append(downloads, catalogManufacturerReference{URL: source})
+					documents = append(documents, check.source)
+					downloads = append(downloads, catalogManufacturerReference{URL: check.source, IsPDF: true})
 				}
-				for _, download := range page.downloads {
-					documents = append(documents, download.URL)
-					downloads = append(downloads, download)
-				}
+				pageDownloads = append(pageDownloads, page.downloads...)
 			}
 		}
-		result.ManufacturerSources = normalizeDocumentURLs("", append(append([]string{}, documents...), sources...))
-		// Preserve facts and specification tables attached to the original
-		// citation. Download-only references carry their manufacturer page.
-		for _, download := range downloads {
-			if download.DownloadPage != "" {
-				result.ManufacturerReferences = append(result.ManufacturerReferences, download)
-			}
-		}
-		for _, source := range normalizeDocumentURLs(result.Snapshot.Source.URL, result.Snapshot.Product.Documents) {
-			if page, checked := official[source]; checked {
-				if page.valid {
-					documents = append(documents, source)
-				}
+		// An official product page may link to other models. Check the file
+		// itself before using a PDF that the lookup model did not corroborate.
+		seen := make(map[string]bool)
+		var checked int
+		hasConfirmedPDF := len(documents) > 0
+		for _, download := range pageDownloads {
+			if seen[download.URL] {
 				continue
 			}
-			page, checked := original[source]
-			if !checked {
-				page = checkCatalogPage(itemCtx, source, 0)
-				if itemCtx.Err() == nil {
-					original[source] = page
+			seen[download.URL] = true
+			if !slices.Contains(documents, download.URL) {
+				if hasConfirmedPDF || manufacturer == nil || model == "" || checked >= 3 || itemCtx.Err() != nil {
+					continue
 				}
+				checked++
+				if !verifyCatalogDownloadModel(itemCtx, manufacturer, download, model) {
+					continue
+				}
+				documents = append(documents, download.URL)
 			}
-			if page.valid {
-				documents = append(documents, source)
+			downloads = append(downloads, download)
+		}
+		for _, download := range downloads {
+			index := slices.IndexFunc(result.ManufacturerReferences, func(ref catalogManufacturerReference) bool {
+				return ref.URL == download.URL
+			})
+			if index < 0 {
+				result.ManufacturerReferences = append(result.ManufacturerReferences, download)
+				continue
+			}
+			ref := &result.ManufacturerReferences[index]
+			ref.IsPDF = true
+			if ref.Title == "" {
+				ref.Title = download.Title
+			}
+			if ref.DownloadPage == "" {
+				ref.DownloadPage = download.DownloadPage
 			}
 		}
-		result.checkedDocuments = normalizeDocumentURLs("", append(append([]string{}, result.ManufacturerSources...), documents...))
+		officialLinks := append(append([]string{}, documents...), sources...)
+		result.ManufacturerSources = preferredCatalogDocuments("", officialLinks, officialLinks, result.ManufacturerReferences)
+		if len(documents) == 0 {
+			alternatives := normalizeDocumentURLs("", result.alternativeDocuments)
+			for _, link := range alternatives[:min(len(alternatives), 2)] {
+				res, _, isPDF := getCatalogDocument(itemCtx, documentClient, link, "", true)
+				if res != nil {
+					res.Body.Close()
+				}
+				if isPDF {
+					documents = append(documents, link)
+				}
+			}
+			// Crawled documents can be browser-only viewers or temporarily
+			// deny server downloads. Keep them as source links for the reader.
+			documents = append(documents, normalizeDocumentURLs(result.Snapshot.Source.URL, result.Snapshot.Product.Documents)...)
+		}
+		result.checkedDocuments = preferredCatalogDocuments("", documents, result.ManufacturerSources, result.ManufacturerReferences)
 		cancel()
 	}
+}
+
+func verifyCatalogDownloadModel(ctx context.Context, manufacturer ManufacturerResearch, download catalogManufacturerReference, model string) bool {
+	res, body, isPDF := getCatalogDocument(ctx, documentClient, download.URL, download.DownloadPage, false)
+	if res == nil {
+		return false
+	}
+	defer res.Body.Close()
+	const maxPDF = 12 << 20
+	if !isPDF || res.StatusCode != http.StatusOK || res.ContentLength > maxPDF {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(body, maxPDF+1))
+	return err == nil && len(data) <= maxPDF && manufacturer.CatalogPDFMatches(ctx, data, model)
 }
 
 func (service *Service) downloadDocument(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +366,9 @@ func (service *Service) downloadDocument(w http.ResponseWriter, r *http.Request)
 }
 
 func downloadCatalogPDF(w http.ResponseWriter, r *http.Request, reference catalogManufacturerReference) {
-	res, body, pdf := getCatalogDocument(r.Context(), reference.URL, reference.DownloadPage, false)
+	client := *documentClient
+	client.Timeout = 45 * time.Second
+	res, body, pdf := getCatalogDocument(r.Context(), &client, reference.URL, reference.DownloadPage, false)
 	if res != nil {
 		defer res.Body.Close()
 	}
