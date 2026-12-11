@@ -232,8 +232,12 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
               <path d="m10 3-.6 2.4-2 .9-2.2-.9-2 3.4 1.7 1.6v2.3l-1.7 1.7 2 3.4 2.2-.9 2 .9.6 2.2h4l.6-2.2 2-.9 2.2.9 2-3.4-1.7-1.7v-2.3l1.7-1.6-2-3.4-2.2.9-2-.9L14 3z"/>
               <circle cx="12" cy="11.5" r="3"/>
             </svg>
-            Chỉnh logo
+            <span id="result-logo-settings-label">Chỉnh logo</span>
           </button>
+          <label class="result-keep-brand">
+            <input id="result-keep-brand" type="checkbox" checked>
+            Giữ logo và chữ cho ảnh sau
+          </label>
           <button id="result-logo-remove" type="button" hidden>Bỏ logo khỏi ảnh</button>
         </div>
       </figure>

@@ -183,12 +183,12 @@ export function mountBrandLibrary($, isBusy, onPreview) {
     // The editor can still use text for the current session.
   }
   let text = savedText;
-  const snapshot = () => {
-    const activeLogos = Array.from(selection.logos.values(), cloneLogo);
-    const content = text.content.trim();
-    const activeText = text.enabled && content ? { ...text, content } : undefined;
+  function snapshotBrand(source, sourceText) {
+    const activeLogos = Array.from(source.logos.values(), cloneLogo);
+    const content = sourceText.content.trim();
+    const activeText = sourceText.enabled && content ? { ...sourceText, content } : undefined;
     return (activeLogos.length || activeText) ? { logos: activeLogos, text: activeText } : undefined;
-  };
+  }
   const field = (name) => $("brand-" + name);
   const numericFields = fields.flatMap((name) => [field(name), field("text-" + name)]);
   const numbers = new Map(numericFields.map((input) => [input, $(input.id + "-number")]));
@@ -693,7 +693,8 @@ export function mountBrandLibrary($, isBusy, onPreview) {
   }
 
   return {
-    snapshot,
+    snapshot: () => snapshotBrand(selection, text),
+    defaultBrand: () => ({ brand: snapshotBrand(savedSelection, savedText), logoId: savedSelection.activeId }),
     layers,
     updateTransform,
     editResultBrand,

@@ -21,7 +21,7 @@ function sameBrand(left, right) {
 }
 
 export function mountImageEditor($, {
-  getEngine, getBrand, getBrandLayers, updateBrandTransform, editResultBrand, finishResultBrandEdit,
+  getEngine, getBrand, getDefaultBrand, getBrandLayers, updateBrandTransform, editResultBrand, finishResultBrandEdit,
   clearResultLogo, selectBrandLayer, selectBrandTab, removeBrandLayer, duplicateBrandLogo, replaceResultLogoFile,
   activeBrandLogoId, isBusy, isDisposed, setBusy,
 }) {
@@ -53,10 +53,25 @@ export function mountImageEditor($, {
   const clearLogoBackgroundButton = $("result-brand-clear-background");
   const resultFrame = $("result-frame");
   const logoSettingsToggle = $("result-logo-settings-toggle");
+  const logoSettingsLabel = $("result-logo-settings-label");
   const logoSettings = $("result-logo-settings");
   const logoSettingsClose = $("result-logo-close");
   const applyLogo = $("result-logo-apply");
   const removeLogo = $("result-logo-remove");
+  const keepBrand = $("result-keep-brand");
+  const keepBrandKey = "mip-image-keep-brand";
+  try {
+    keepBrand.checked = localStorage.getItem(keepBrandKey) !== "false";
+  } catch {
+    // The checkbox can still be used for the current session.
+  }
+  keepBrand.addEventListener("change", () => {
+    try {
+      localStorage.setItem(keepBrandKey, String(keepBrand.checked));
+    } catch {
+      // The checkbox can still be used for the current session.
+    }
+  });
 
   let original;
   let result;
@@ -64,6 +79,7 @@ export function mountImageEditor($, {
   let baseResult;
   let resultBrand;
   let resultLogoId = "";
+  let lastResultBrand;
   let pendingResultUpdate;
   let waitingForDownload = false;
   let closeBrandEditor;
@@ -191,10 +207,19 @@ export function mountImageEditor($, {
     return `${base}-da-xu-ly.webp`;
   }
 
+  function currentResultBrand() {
+    if (!baseResult) return;
+    return logoSettings.hidden
+      ? { brand: resultBrand, logoId: resultLogoId }
+      : { brand: getBrand(), logoId: activeBrandLogoId() };
+  }
+
   async function runSingle(source, mask) {
     if (isBusy()) return;
-    const brand = mask ? resultBrand : getBrand();
-    const selectedLogo = mask ? resultLogoId : activeBrandLogoId();
+    const current = currentResultBrand();
+    const previous = current ?? (logoSettings.hidden ? lastResultBrand : undefined);
+    const { brand, logoId } = mask ? { brand: resultBrand, logoId: resultLogoId }
+      : ((keepBrand.checked || source === original) && previous) || getDefaultBrand();
     if (operation.value === "brand" && !brand) {
       showLogoSettings();
       $("brand-tab-logo").click();
@@ -215,6 +240,7 @@ export function mountImageEditor($, {
         const image = await prepareImage(source);
         if (image !== source) source = new File([image], source.name, { type: image.type });
       }
+      lastResultBrand = current ?? lastResultBrand;
       stopBrandEditor();
       keep.setActive(false);
       if (!mask) {
@@ -281,7 +307,7 @@ export function mountImageEditor($, {
         await publishResult(image, cropRegion);
         baseResult = base;
         resultBrand = brand;
-        resultLogoId = selectedLogo;
+        resultLogoId = logoId;
       }
     } catch (error) {
       singleStatus.textContent = error.message;
@@ -291,6 +317,7 @@ export function mountImageEditor($, {
   }
 
   operation.addEventListener("change", () => {
+    lastResultBrand = currentResultBrand() ?? lastResultBrand;
     stopBrandEditor();
     keep.setActive(false);
     result = watermarkResult = undefined;
@@ -491,10 +518,15 @@ export function mountImageEditor($, {
   });
   $("crop-reset").addEventListener("click", () => void updateCrop(undefined));
 
+  function setLogoSettingsOpen(open) {
+    logoSettings.hidden = !open;
+    logoSettingsToggle.setAttribute("aria-expanded", String(open));
+    logoSettingsLabel.textContent = open ? "Tắt chỉnh logo" : "Chỉnh logo";
+  }
+
   function stopBrandEditor() {
     if (!logoSettings.hidden && baseResult) resultLogoId = activeBrandLogoId();
-    logoSettings.hidden = true;
-    logoSettingsToggle.setAttribute("aria-expanded", "false");
+    setLogoSettingsOpen(false);
     brandGeneration++;
     closeBrandEditor?.();
     closeBrandEditor = undefined;
@@ -622,8 +654,7 @@ export function mountImageEditor($, {
 
   function showLogoSettings() {
     $("brand-panel").open = true;
-    logoSettings.hidden = false;
-    logoSettingsToggle.setAttribute("aria-expanded", "true");
+    setLogoSettingsOpen(true);
     if (baseResult) {
       editResultBrand(resultBrand, resultLogoId);
       void startBrandPreview();

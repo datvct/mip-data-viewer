@@ -25,6 +25,7 @@ export function mountImages(host) {
     isDisposed: () => disposed,
     setBusy,
     getBrand: brands.snapshot,
+    getDefaultBrand: brands.defaultBrand,
     getBrandLayers: brands.layers,
     updateBrandTransform: brands.updateTransform,
     editResultBrand: brands.editResultBrand,

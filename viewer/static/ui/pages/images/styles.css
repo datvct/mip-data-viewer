@@ -205,6 +205,8 @@
 }
 .mip-image-tools .result-settings-button svg { flex: none; color: var(--accent); }
 .mip-image-tools .result-settings-button[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.mip-image-tools .result-keep-brand { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--steel); cursor: pointer; }
+.mip-image-tools .result-keep-brand input { margin: 0; accent-color: var(--accent); }
 .mip-image-tools .result-logo-settings {
   grid-area: 1 / 1;
   align-self: start;
