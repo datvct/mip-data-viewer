@@ -20,3 +20,4 @@ __pycache__/
 
 viewer/manufacturer-browser/node_modules/
 viewer/manufacturer-browser/.venv/
+/.local-tools/

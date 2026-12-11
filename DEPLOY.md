@@ -141,29 +141,16 @@ container viewer truy cập được. Khi chạy local, mặc định là
 khi SearXNG chưa chạy hoặc đang gặp CAPTCHA. Có thể dán trực tiếp link trang
 sản phẩm vào tab **Nguồn hãng** để đọc tài liệu trên trang đó.
 
-<<<<<<< HEAD
-Nếu đã thiết lập `npm run dev:search` trong MIP, thêm
-`MIP_SEARCH_DIR=/duong/dan/den/mip` vào `.env` của db-crawl. Khi chạy
-`./run-local.sh`, viewer sẽ dùng lại SearXNG ở cổng `8888` hoặc khởi động
-SearXNG từ MIP nếu cổng đó chưa có dịch vụ. Có thể đặt `SEARXNG_URL` để
-dùng một máy chủ tìm kiếm khác.
+Chạy `./run-local.sh` để mở viewer, dịch vụ xử lý ảnh cổng 8790 và withoutBG v4 cổng 8791.
+Script tự cài Trafilatura, Crawl4AI và Chromium cho phần đọc nguồn hãng.
+Script dùng lại OpenSERP trên cổng 7000 hoặc tự cài vào `.local-tools/bin`
+và khởi động khi cần. Có thể đặt `OPENSERP_URL` để dùng một máy chủ khác.
 
-Viewer đọc HTML trước rồi dùng Playwright + Chromium để mở các mục tài
-liệu nếu HTML chưa có link khớp mã thiết bị. Dockerfile cài Chromium khi
-build image viewer. Để cài Chromium cho môi trường chạy local:
+SearXNG được dùng lại trên cổng 8888. Nếu chưa chạy, script khởi động
+SearXNG từ dự án MIP đã thiết lập `npm run dev:search`. Script tự tìm
+`../MIP`. Dùng `MIP_SEARCH_DIR` nếu MIP ở thư mục khác hoặc
+`SEARXNG_URL` nếu dùng máy chủ riêng.
 
-```bash
-cd viewer/manufacturer-browser
-npm ci
-npx playwright install --only-shell chromium
-```
-=======
-Viewer dùng Trafilatura để trích nội dung từ HTML và dùng Crawl4AI với
-Chromium khi cần chạy JavaScript hoặc mở các mục tài liệu trên trang.
-Hai trình đọc chạy trên máy đang chạy viewer và dùng chung cho tra cứu từng
-sản phẩm và quét theo lô. `./run-local.sh` tự cài thư viện và Chromium vào
-môi trường local. Dockerfile cài chúng khi build image viewer.
->>>>>>> minhdev
 
 ```bash
 docker compose logs -f viewer                                   # xem log

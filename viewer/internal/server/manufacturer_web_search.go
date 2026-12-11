@@ -37,9 +37,14 @@ func configuredManufacturerWebSearches() []manufacturerWebSearch {
 
 func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacturerLink, error) {
 	var retryAfter atomic.Int64
+	var busy atomic.Bool
 	return func(ctx context.Context, query string) ([]manufacturerLink, error) {
+		if !busy.CompareAndSwap(false, true) {
+			return nil, errors.New("OpenSERP đang xử lý truy vấn khác.")
+		}
+		defer busy.Store(false)
 		if time.Now().UnixNano() < retryAfter.Load() {
-			return nil, errors.New("OpenSERP đang tạm nghỉ sau lỗi 429 hoặc 504.")
+			return nil, errors.New("OpenSERP đang tạm nghỉ sau khi phản hồi chậm hoặc giới hạn truy vấn.")
 		}
 		endpoint, err := webSearchEndpoint(base, "google/search")
 		if err != nil {
@@ -63,7 +68,8 @@ func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacture
 		}
 		if err := requestManufacturerSearch(request, "OpenSERP", &result); err != nil {
 			var status manufacturerSearchHTTPError
-			if errors.As(err, &status) && (status.code == http.StatusTooManyRequests || status.code == http.StatusGatewayTimeout) {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
+				(errors.As(err, &status) && (status.code == http.StatusTooManyRequests || status.code == http.StatusGatewayTimeout)) {
 				retryAfter.Store(time.Now().Add(time.Minute).UnixNano())
 			}
 			return nil, err

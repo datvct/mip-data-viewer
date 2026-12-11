@@ -325,9 +325,16 @@ func TestManufacturerReusesVerifiedModelTableForExactProduct(t *testing.T) {
 	}
 }
 
-func TestManufacturerBatchRejectsNewSearches(t *testing.T) {
+func TestManufacturerBatchStartsAndRetriesFromHTTP(t *testing.T) {
 	const site = "test.example"
 	scan := newManufacturerScanFixture(t, site, 3)
+	scan.lookup = func(_ context.Context, _ source.M, retry bool) manufacturerScanResult {
+		if !retry {
+			return manufacturerScanResult{State: "attached",
+				Documents: []manufacturerLink{{URL: "https://example.com/manual.pdf", Kind: "document"}}}
+		}
+		return manufacturerScanResult{State: "collected", Sources: []manufacturerLink{{URL: "https://example.com/product"}}}
+	}
 	mux := http.NewServeMux()
 	scan.register(mux, func(*http.Request) bool { return true })
 	for _, action := range []string{"start", "retry"} {
@@ -336,8 +343,12 @@ func TestManufacturerBatchRejectsNewSearches(t *testing.T) {
 			strings.NewReader(`{"action":"`+action+`"}`))
 		request.Header.Set("Content-Type", "application/json")
 		mux.ServeHTTP(response, request)
-		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "đang tạm dừng") {
+		if response.Code != http.StatusOK {
 			t.Fatalf("%s status = %d: %s", action, response.Code, response.Body.String())
+		}
+		job := waitManufacturerScan(t, scan, site, "done")
+		if (action == "start" && job.Attached != 3) || (action == "retry" && job.Found != 3) {
+			t.Fatalf("%s unexpected results: %+v", action, job)
 		}
 	}
 }

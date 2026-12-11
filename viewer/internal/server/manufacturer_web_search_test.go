@@ -40,11 +40,15 @@ func TestOpenSERPReportsResponseTimeout(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
-		_, err := newOpenSERPSearch(service.URL)(ctx, "AXG Acme datasheet")
+		search := newOpenSERPSearch(service.URL)
+		_, err := search(ctx, "AXG Acme datasheet")
 		cancel()
 		service.Close()
 		if err == nil || !strings.Contains(err.Error(), "OpenSERP không trả kết quả trong thời gian chờ") {
 			t.Fatalf("unexpected timeout (headers sent %t): %v", headersSent, err)
+		}
+		if _, err := search(t.Context(), "AXH Acme datasheet"); err == nil || !strings.Contains(err.Error(), "OpenSERP đang tạm nghỉ") {
+			t.Fatalf("expected a cooldown after the timeout, got %v", err)
 		}
 	}
 }
