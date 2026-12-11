@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,36 +26,21 @@ func TestSearchManufacturerCallsSearXNG(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		values := r.URL.Query()
 		if r.Method != "GET" || r.URL.Path != "/search" || values.Get("q") != query ||
-			values.Get("format") != "json" || values.Get("engines") != "google" {
+			values.Get("format") != "json" || values.Get("engines") != "google,bing,duckduckgo" ||
+			values.Get("language") != "all" {
 			http.Error(w, "unexpected query", http.StatusBadRequest)
 			return
 		}
 		_, _ = w.Write([]byte(`{"results":[{"url":"https://example.org/datasheet.pdf"}]}`))
 	}))
 	defer server.Close()
-	got, err := searchManufacturer(context.Background(), server.URL, query, "")
+	t.Setenv("SEARXNG_URL", server.URL)
+	got, err := newManufacturerResolver(t.Context()).search(t.Context(), query, "google,bing,duckduckgo", "all")
 	if err != nil || len(got) != 1 || got[0].Title != "example.org" {
 		t.Fatalf("got %+v; error %v", got, err)
 	}
 }
 
-func TestSearXNGFallbackSkipsWrongModel(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("engines") == "google" {
-			_, _ = w.Write([]byte(`{"results":[],"unresponsive_engines":[["google","CAPTCHA"]]}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"results":[
-			{"url":"https://example.org/music","title":"MTP Fan"},
-			{"url":"https://example.org/catalog","title":"Matrix MTP-200 Series"}
-		]}`))
-	}))
-	defer server.Close()
-	got, err := searchManufacturer(context.Background(), server.URL, "MTP-200 Series Matrix datasheet", "mtp200")
-	if err != nil || len(got) != 1 || got[0].Title != "Matrix MTP-200 Series" {
-		t.Fatalf("got %+v; error %v", got, err)
-	}
-}
 func TestManufacturerIdentityPrefersModelOverSellerSKU(t *testing.T) {
 	got := manufacturerIdentityFor(source.M{
 		"sku": "seller-123", "brand": "Ainuo",
@@ -74,6 +58,20 @@ func TestManufacturerQueryUsesModelBrandDatasheet(t *testing.T) {
 	}
 }
 
+func TestManufacturerQueryIgnoresLifecycleAndOriginAnnotations(t *testing.T) {
+	identity := manufacturerIdentityFor(source.M{
+		"sku": "AX-100(EOL)", "brand": "Acme",
+		"clean": json.RawMessage(`{"specs":[["Model","AX-100(EOL)"],["Hãng sản xuất","Acme - Taiwan"]]}`),
+	})
+	if got := identity.datasheetQuery(); got != "AX-100 Acme datasheet" {
+		t.Fatalf("unexpected query: %q", got)
+	}
+	identity.Model = "AX-100(F)"
+	if got := identity.datasheetQuery(); got != "AX-100(F) Acme datasheet" {
+		t.Fatalf("unexpected variant query: %q", got)
+	}
+}
+
 func TestReadManufacturerLinksAcceptsOnlyUniqueHTTPResults(t *testing.T) {
 	got, err := readManufacturerLinks(strings.NewReader(`{
 		"results":[
@@ -87,18 +85,9 @@ func TestReadManufacturerLinksAcceptsOnlyUniqueHTTPResults(t *testing.T) {
 	}
 }
 
-func TestSearchManufacturerReportsUnavailableEngineWhenFallbackHasNoMatch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("engines") == "google" {
-			_, _ = w.Write([]byte(`{"results":[],"unresponsive_engines":[["google","access denied"]]}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"results":[{"url":"https://example.org/other.pdf","title":"Unrelated manual"}]}`))
-	}))
-	defer server.Close()
-
-	links, err := searchManufacturer(context.Background(), server.URL, "Scope V2 datasheet", "scopev2")
-	if len(links) != 0 || err == nil {
-		t.Fatalf("expected search engine error, got %+v and %v", links, err)
+func TestReadManufacturerLinksReportsUnavailableEngine(t *testing.T) {
+	links, err := readManufacturerLinks(strings.NewReader(`{"results":[],"unresponsive_engines":[["google","access denied"]]}`))
+	if len(links) != 0 || err == nil || !strings.Contains(err.Error(), "google: access denied") {
+		t.Fatalf("expected provider error, got %+v and %v", links, err)
 	}
 }

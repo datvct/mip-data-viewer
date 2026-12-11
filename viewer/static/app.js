@@ -8,6 +8,7 @@ import { getRoute } from "./ui/core/router.js";
 import { state } from "./ui/core/state.js";
 import { renderAccount } from "./ui/pages/account.js";
 import { renderBrowse } from "./ui/pages/browse/index.js";
+import { renderManufacturerScan } from "./ui/pages/manufacturer-scan.js";
 import { renderCatalogProgress } from "./ui/pages/catalog.js";
 import { renderCatalogPreview } from "./ui/pages/catalog-preview.js";
 import { mountImages } from "./ui/pages/images/index.js";
@@ -46,6 +47,7 @@ async function render() {
   view.classList.remove('image-tools-view');
   if (document.activeElement !== $('#q')) $('#q').value = r.q || '';
   $('#rail').classList.remove('open');
+  if (r.view === 'manufacturer' && state.me.role === 'admin') { state.renderedScope = null; return renderManufacturerScan(r); }
   if (r.view === 'catalog' && state.me.role === 'admin') { state.renderedScope = null; return renderCatalogProgress(r); }
   if (r.view === 'catalog-preview' && state.me.role === 'admin') { state.renderedScope = null; return renderCatalogPreview(r); }
   if (r.view === 'import' && state.me.role === 'admin') { state.renderedScope = null; return renderImport(); }

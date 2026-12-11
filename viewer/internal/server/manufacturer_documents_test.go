@@ -1,6 +1,7 @@
 package server
 
 import (
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -75,7 +76,8 @@ func TestExtractDriveDocuments(t *testing.T) {
 		<a href="https://drive.google.com/drive/folders/abc-123">Folder</a>
 		<a href="https://drive.google.com.example.test/file/d/abc-123/view">Wrong domain</a>
 	`), base)
-	if len(links) != 1 || links[0].Kind != "drive" || !matchesDocumentModel(links[0], "th665009015") {
+	if len(links) != 2 || links[0].Kind != "drive" || !matchesDocumentModel(links[0], "th665009015") ||
+		links[1].Kind != "download" {
 		t.Fatalf("unexpected Drive documents: %+v", links)
 	}
 }
@@ -91,10 +93,64 @@ func TestExtractAlternativeDocumentLinks(t *testing.T) {
 		<a href="https://www.dropbox.com/scl/fo/abc">Folder</a>
 		<a href="/download/app">Download software</a>
 	`), base)
-	if len(links) != 5 || links[2].Kind != "download" ||
+	if len(links) != 6 || links[1].Kind != "download" || links[2].Kind != "download" ||
 		links[3].Kind != "shared" || links[4].Kind != "shared" {
 		t.Fatalf("unexpected document links: %+v", links)
 	}
+}
+
+func TestExtractPageDocumentsRetainsAttachmentViewersAndEmbeddedLinks(t *testing.T) {
+	base, _ := url.Parse("https://example.test/products/meter")
+	links := extractPageDocuments(strings.NewReader(`
+		<a href="/attachments/view/?attach_id=390449">PCL specifications</a>
+		<button data-attachment-url="/assets/view?fileId=4">Technical drawing</button>
+		<iframe type="application/pdf" title="PCL Datasheet" src="/render/75"></iframe>
+		<a href="/lookup/77" download>Download</a>
+		<script type="application/json">{"attachment_url":"/preview/79"}</script>
+	`), base)
+	if len(links) != 5 || links[0].URL != "https://example.test/attachments/view/?attach_id=390449" {
+		t.Fatalf("extensionless links were skipped: %+v", links)
+	}
+	for _, link := range links {
+		if link.Kind != "download" || link.PageURL != base.String() {
+			t.Fatalf("unexpected attachment candidate: %+v", link)
+		}
+	}
+}
+
+func TestInspectManufacturerDownloadIdentifiesResponseType(t *testing.T) {
+	type responseCase struct {
+		mime, disposition, body, want string
+	}
+	cases := []responseCase{
+		{"application/pdf", `inline; filename="PCL Series.pdf"`, "%PDF-1.6", "PCL Series.pdf"},
+		{"application/octet-stream", "", "%PDF-1.6", "Tài liệu PDF"},
+		{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `attachment; filename="Specs.xlsx"`, "PK", "Specs.xlsx"},
+		{"text/html", `inline; filename="PCL Series.pdf"`, "<html>Login</html>", ""},
+		{"application/zip", "", "PK", ""},
+	}
+	for _, fixture := range cases {
+		transport := manufacturerDownloadTestTransport(func(request *http.Request) (*http.Response, error) {
+			if request.URL.Query().Get("attach_id") != "390449" || request.Header.Get("Range") != "bytes=0-511" {
+				t.Fatalf("unexpected download request: %s %v", request.URL, request.Header)
+			}
+			return &http.Response{Request: request, StatusCode: http.StatusPartialContent,
+				Header: http.Header{"Content-Type": {fixture.mime}, "Content-Disposition": {fixture.disposition}},
+				Body:   io.NopCloser(strings.NewReader(fixture.body))}, nil
+		})
+		link := manufacturerLink{URL: "https://example.test/attachments/view/?attach_id=390449",
+			PageURL: "https://example.test/products/pcl", Title: "Datasheet", Kind: "download"}
+		got := inspectManufacturerDownload(t.Context(), &http.Client{Transport: transport}, link)
+		if got.Title != fixture.want || (fixture.want != "" && (got.Kind != "document" || got.URL != link.URL || got.PageURL != link.PageURL)) {
+			t.Fatalf("unexpected result for %s: %+v", fixture.mime, got)
+		}
+	}
+}
+
+type manufacturerDownloadTestTransport func(*http.Request) (*http.Response, error)
+
+func (transport manufacturerDownloadTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
 }
 
 func TestDocumentResponseNameUsesAttachmentMetadata(t *testing.T) {

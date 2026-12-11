@@ -16,7 +16,7 @@ import (
 	"crawlviewer/internal/source"
 )
 
-func registerBrowseRoutes(mux *http.ServeMux, sources *source.Store, productImages *images.Service) {
+func registerBrowseRoutes(mux *http.ServeMux, sources *source.Store, productImages *images.Service, manufacturer *manufacturerScan) {
 	mux.HandleFunc("/api/overview", handle(sources.Overview))
 	mux.HandleFunc("/api/items", handle(sources.Items))
 	mux.HandleFunc("/api/item", handle(func(params map[string]string) (any, error) {
@@ -26,7 +26,10 @@ func registerBrowseRoutes(mux *http.ServeMux, sources *source.Store, productImag
 		}
 		productImages.AttachProductResult(item)
 		if item["kind"] == "product" {
-			if links := reviewedLinksFor(manufacturerIdentityFor(item)); len(links) > 0 {
+			manufacturer.attach(item)
+			identity := manufacturerIdentityFor(item)
+			item["manufacturer_search_query"] = identity.datasheetQuery()
+			if links := reviewedLinksFor(identity); len(links) > 0 {
 				item["reviewed_manufacturer_sources"] = links
 			}
 		}

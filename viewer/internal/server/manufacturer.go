@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +24,7 @@ type manufacturerLink struct {
 	Content string `json:"content,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 	PageURL string `json:"page_url,omitempty"`
+	Origin  string `json:"origin,omitempty"`
 }
 
 type manufacturerIdentity struct {
@@ -87,33 +88,51 @@ func manufacturerIdentityFor(item source.M) manufacturerIdentity {
 			if identity.Model == "" {
 				identity.Model = text
 			}
-		case "hãng sản xuất", "nhà sản xuất", "manufacturer":
-			identity.Brand = text
+		case "hãng", "hãng sản xuất", "nhà sản xuất", "thương hiệu", "manufacturer", "brand":
+			identity.Brand = manufacturerBrandName(identity.Brand, text)
 		}
 	}
 	return identity
 }
 
-func (identity manufacturerIdentity) datasheetQuery() string {
-	model := identity.Model
-	if model == "" {
-		model = identity.SKU
+func manufacturerBrandName(brand, specification string) string {
+	for _, separator := range []string{" - ", " – ", " — ", " ("} {
+		name, _, extra := strings.Cut(specification, separator)
+		if extra && strings.EqualFold(strings.TrimSpace(name), brand) {
+			return brand
+		}
 	}
-	if model == "" {
-		model = identity.Title
-	}
-	if model == "" {
-		return ""
-	}
-	return strings.Join(strings.Fields(model+" "+identity.Brand+" datasheet"), " ")
+	return specification
 }
 
-func (identity manufacturerIdentity) modelMatch() string {
+func (identity manufacturerIdentity) datasheetQuery() string {
+	term := identity.lookupTerm()
+	if term == "" {
+		return ""
+	}
+	return strings.Join(strings.Fields(term+" "+identity.Brand+" datasheet"), " ")
+}
+
+func (identity manufacturerIdentity) lookupTerm() string {
 	model := identity.Model
 	if model == "" {
 		model = identity.SKU
 	}
-	return searchIdentifier(strings.TrimSuffix(strings.ToLower(model), " series"))
+	if model == "" {
+		return identity.Title
+	}
+	for _, suffix := range []string{"(eol)", "(discontinued)", "(obsolete)", "(nrnd)"} {
+		if strings.HasSuffix(strings.ToLower(model), suffix) {
+			model = strings.TrimSpace(model[:len(model)-len(suffix)])
+			break
+		}
+	}
+	words, brand := strings.Fields(model), strings.Fields(identity.Brand)
+	if len(brand) > 0 && len(words) > len(brand) &&
+		strings.EqualFold(strings.Join(words[:len(brand)], " "), strings.Join(brand, " ")) {
+		words = words[len(brand):]
+	}
+	return strings.Join(words, " ")
 }
 
 func searchIdentifier(value string) string {
@@ -125,130 +144,103 @@ func searchIdentifier(value string) string {
 	}, value)
 }
 
-func manufacturerLookupHandler(store *source.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		fail := func(status int, message string) {
-			httpx.WriteJSON(w, status, map[string]string{"error": message})
-		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			fail(http.StatusMethodNotAllowed, "Chỉ hỗ trợ POST.")
-			return
-		}
-		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-			fail(http.StatusUnsupportedMediaType, "Yêu cầu JSON không hợp lệ.")
-			return
-		}
-		item, err := store.Item(map[string]string{
-			"site": r.URL.Query().Get("site"), "id": r.URL.Query().Get("id"),
-		})
-		if err != nil || item["kind"] != "product" {
-			fail(http.StatusNotFound, "Không tìm thấy sản phẩm cần tra cứu.")
-			return
-		}
-		identity := manufacturerIdentityFor(item)
-		query := identity.datasheetQuery()
-		if query == "" {
-			fail(http.StatusBadRequest, "Sản phẩm chưa có tên hoặc mã để tra cứu.")
-			return
-		}
-		searxURL := strings.TrimSpace(os.Getenv("SEARXNG_URL"))
-		if searxURL == "" {
-			searxURL = "http://127.0.0.1:8888"
-		}
-		var input struct {
-			PageURL string `json:"page_url"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil && err != io.EOF {
-			fail(http.StatusBadRequest, "Dữ liệu tra cứu không hợp lệ.")
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 32*time.Second)
-		defer cancel()
-		if raw := strings.TrimSpace(input.PageURL); raw != "" {
-			page, parseErr := url.Parse(raw)
-			if parseErr != nil || !documentWebURL(page) {
-				fail(http.StatusBadRequest, "Hãy nhập link HTTP hoặc HTTPS của trang sản phẩm.")
-				return
-			}
-			page.Fragment = ""
-			research := discoverManufacturerPages(ctx, []manufacturerLink{{URL: page.String()}}, identity.modelMatch())
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"documents": research.Documents, "pages": research.Pages, "page_url": page.String()})
-			return
-		}
-		links, err := searchManufacturer(ctx, searxURL, query, identity.modelMatch())
-		candidates := make([]manufacturerLink, 0, 4)
-		for _, page := range reviewedLinksFor(identity) {
-			if page.Kind == "distributor" || page.Kind == "" {
-				candidates = append(candidates, page)
-			}
-		}
-		candidates = append(candidates, links...)
-		research := discoverManufacturerPages(ctx, candidates, identity.modelMatch())
-		if err != nil && len(research.Documents) == 0 && len(research.Pages) == 0 {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				fail(http.StatusGatewayTimeout, "Tra nguồn hãng mất quá nhiều thời gian. Bạn có thể thử lại hoặc dùng Google.")
-			} else {
-				fail(http.StatusBadGateway, err.Error())
-			}
-			return
-		}
-		var warning string
-		if err != nil {
-			warning = err.Error()
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"sources": links, "documents": research.Documents, "pages": research.Pages, "query": query, "warning": warning,
-		})
+func (scan *manufacturerScan) lookupHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	fail := func(status int, message string) {
+		httpx.WriteJSON(w, status, map[string]string{"error": message})
 	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		fail(http.StatusMethodNotAllowed, "Chỉ hỗ trợ POST.")
+		return
+	}
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		fail(http.StatusUnsupportedMediaType, "Yêu cầu JSON không hợp lệ.")
+		return
+	}
+	started := time.Now()
+	site := r.URL.Query().Get("site")
+	_, revision, _ := scan.store.Path(site)
+	item, err := scan.store.Item(map[string]string{"site": site, "id": r.URL.Query().Get("id")})
+	if err != nil || item["kind"] != "product" {
+		fail(http.StatusNotFound, "Không tìm thấy sản phẩm cần tra cứu.")
+		return
+	}
+	identity := manufacturerIdentityFor(item)
+	query := identity.datasheetQuery()
+	if query == "" {
+		fail(http.StatusBadRequest, "Sản phẩm chưa có tên hoặc mã để tra cứu.")
+		return
+	}
+	var input struct {
+		PageURL string `json:"page_url"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil && err != io.EOF {
+		fail(http.StatusBadRequest, "Dữ liệu tra cứu không hợp lệ.")
+		return
+	}
+	var pageURL string
+	if raw := strings.TrimSpace(input.PageURL); raw != "" {
+		page, parseErr := url.Parse(raw)
+		if parseErr != nil || !documentWebURL(page) {
+			fail(http.StatusBadRequest, "Hãy nhập link HTTP hoặc HTTPS của trang sản phẩm.")
+			return
+		}
+		page.Fragment = ""
+		pageURL = page.String()
+	}
+	scan.respondToLookup(w, r, item, identity, query, pageURL, revision.UnixNano(), started)
 }
 
-func searchManufacturer(ctx context.Context, base, query, model string) ([]manufacturerLink, error) {
-	endpoint, err := url.Parse(base)
-	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil ||
-		(endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return nil, errors.New("SEARXNG_URL phải là địa chỉ HTTP hoặc HTTPS hợp lệ.")
+func (scan *manufacturerScan) respondToLookup(w http.ResponseWriter, r *http.Request, item source.M,
+	identity manufacturerIdentity, query, pageURL string, revision int64, started time.Time) {
+	ctx, cancel := context.WithTimeout(r.Context(), 34*time.Second)
+	defer cancel()
+	site := item["site"].(string)
+	id := item["id"].(int64)
+	resolver := newManufacturerResolver(ctx)
+	var result manufacturerScanResult
+	if pageURL != "" {
+		address, _ := url.Parse(pageURL)
+		result = newManufacturerCrawlResult(identity)
+		resolver.crawlLinks(ctx, &result, []manufacturerLink{{URL: pageURL, Title: address.Hostname()}}, nil)
+	} else {
+		resolve := scan.lookup
+		if resolve == nil {
+			resolve = resolver.crawl
+		}
+		result = resolve(ctx, item, false)
 	}
-	endpoint = endpoint.JoinPath("search")
-	var lastError error
-	for _, search := range []struct{ query, engines string }{
-		{query, "google"},
-		{query, "bing,duckduckgo"},
-		{strings.TrimSuffix(query, " datasheet"), "google,bing,duckduckgo"},
-	} {
-		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
-		links, err := searchManufacturerEngines(attempt, endpoint, search.query, search.engines)
-		cancel()
+	result.requirePage()
+	var documents []manufacturerLink
+	for _, document := range result.Documents {
+		if document.Origin != "attachment" {
+			documents = append(documents, document)
+		}
+	}
+	lookupState, lookupIssue := result.State, result.Issue
+	var warning string
+	if result.hasSources() {
+		var err error
+		result, err = scan.saveDetailResult(ctx, item, revision, started, result)
 		if err != nil {
-			lastError = err
-			continue
-		}
-		filtered := make([]manufacturerLink, 0, 8)
-		for _, link := range links {
-			if len(model) < 4 || strings.Contains(searchIdentifier(link.Title+" "+link.URL+" "+link.Content), model) {
-				link.Content = ""
-				filtered = append(filtered, link)
-				if len(filtered) == 8 {
-					break
-				}
-			}
-		}
-		if len(filtered) > 0 {
-			return filtered, nil
+			log.Printf("Lưu nguồn hãng %s/%d: %v", site, id, err)
+			warning = "Đã lấy được liên kết, nhưng chưa lưu được vào cơ sở dữ liệu."
+			result.References = manufacturerReferencesForResult(result)
 		}
 	}
-	if lastError != nil {
-		return nil, lastError
-	}
-	return []manufacturerLink{}, nil
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"sources": result.Sources, "documents": documents,
+		"pages": result.pages, "query": query, "page_url": pageURL, "warning": warning,
+		"state": result.State, "issue": result.Issue, "manufacturer_references": result.References,
+		"lookup_state": lookupState, "lookup_issue": lookupIssue,
+		"saved": result.hasSources() && warning == "",
+	})
 }
 
-func searchManufacturerEngines(ctx context.Context, endpoint *url.URL, query, engines string) ([]manufacturerLink, error) {
+func searchManufacturerWithParams(ctx context.Context, endpoint *url.URL, params url.Values) ([]manufacturerLink, error) {
 	target := *endpoint
-	target.RawQuery = url.Values{
-		"q": {query}, "format": {"json"}, "engines": {engines}, "language": {"all"},
-	}.Encode()
+	target.RawQuery = params.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, err
@@ -275,7 +267,16 @@ func readManufacturerLinks(body io.Reader) ([]manufacturerLink, error) {
 		return nil, errors.New("SearXNG không trả về kết quả JSON hợp lệ.")
 	}
 	if len(response.Results) == 0 && len(response.UnresponsiveEngines) > 0 {
-		return nil, errors.New("Công cụ tìm kiếm của SearXNG đang không phản hồi hoặc gặp CAPTCHA. Bạn có thể mở truy vấn trên Google.")
+		var issues []string
+		for _, entry := range response.UnresponsiveEngines {
+			if len(entry) >= 2 {
+				issues = append(issues, entry[0]+": "+entry[1])
+			}
+		}
+		if len(issues) > 0 {
+			return nil, fmt.Errorf("SearXNG: %s", strings.Join(issues, " · "))
+		}
+		return nil, errors.New("SearXNG chưa nhận được kết quả từ các công cụ tìm kiếm.")
 	}
 	links := []manufacturerLink{}
 	seen := make(map[string]bool)
@@ -290,9 +291,6 @@ func readManufacturerLinks(body io.Reader) ([]manufacturerLink, error) {
 		}
 		seen[link.URL] = true
 		links = append(links, link)
-		if len(links) == 24 {
-			break
-		}
 	}
 	return links, nil
 }

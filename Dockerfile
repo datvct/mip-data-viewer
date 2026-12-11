@@ -12,7 +12,7 @@ RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -trimpath -ldflags "-s -w" -o /out/
 # --- bước 2: ảnh chạy: file chạy + python3 cho mục "Nạp dữ liệu" ---
 FROM node:22-bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends python3 ca-certificates tzdata poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 ENV TZ=Asia/Ho_Chi_Minh
 WORKDIR /app/viewer

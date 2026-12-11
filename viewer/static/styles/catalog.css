@@ -41,3 +41,14 @@
 @media (max-width: 500px) {
   .catalog-kpis { grid-template-columns: 1fr; }
 }
+
+.scan-secondary { margin-top: 10px; }
+.scan-filter { display: flex; align-items: center; gap: 8px; color: var(--steel); }
+.scan-filter select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.scan-result { display: flex; align-items: center; gap: 12px; }
+.scan-result-image { flex: 0 0 52px; width: 52px; height: 52px; }
+.scan-result-image img { width: 100%; height: 100%; object-fit: contain; border-radius: 6px; }
+.scan-result-content { flex: 1; min-width: 0; }
+.scan-result-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.scan-result-heading .catalog-source-link { min-width: 0; overflow-wrap: anywhere; }
+.scan-result-heading .pill.warn { color: var(--ink); }

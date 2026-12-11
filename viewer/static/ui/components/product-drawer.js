@@ -1,6 +1,6 @@
 import { DUP_LABEL, ISSUE_LABEL, KIND_LABEL, LANGS, img, langPill, priceHtml, renderMarkdown } from "./product-presentation.js";
 import { $, $$ } from "../core/dom.js";
-import { esc, fmt, fold, host, safeUrl, when } from "../core/format.js";
+import { esc, fmt, host, safeUrl, when } from "../core/format.js";
 import { api, send } from "../core/http.js";
 import { getRoute, go, toHash } from "../core/router.js";
 import { state } from "../core/state.js";
@@ -9,34 +9,21 @@ const JUNK = /(logo|icon|btn[-_]|button|sprite|banner|avatar|loading|placeholder
 
 function manufacturerLookup(product) {
   if (product.kind !== "product") return "";
-  const text = (value) => String(value ?? "").trim().replace(/["\s]+/g, " ").trim();
-  const specs = product.clean?.specs || [];
-  const field = (label) => text(specs.find(([name, value]) =>
-    value && label.test(fold(text(name)).replace(/[:：]\s*$/, ""))
-  )?.[1]);
-  const knownBrand = (value) => {
-    const name = text(value);
-    return /^(?:—|-|n\/?a|unknown|other|khac|hang khac|khong ro|khong xac dinh)$/i.test(fold(name)) ? "" : name;
-  };
-  const brand = knownBrand(field(/^(?:hang|hang san xuat|nha san xuat|thuong hieu|manufacturer|brand)$/)) ||
-    knownBrand(product.brand);
-  const model = field(/^(?:model|ma model|model san pham|model number|ma kieu may|mpn|manufacturer part number)$/) ||
-    text(product.sku);
-  const query = [model || text(product.title), brand].filter(Boolean).join(" ");
+  const query = product.manufacturer_search_query;
   if (!query) return "";
-  const search = (terms) => esc("https://www.google.com/search?" + new URLSearchParams({ q: `${query} ${terms}` }));
-  const documents = productDocuments(product);
+  const subject = query.replace(/ datasheet$/, "");
+  const search = (q) => esc("https://www.google.com/search?" + new URLSearchParams({ q }));
   const reviewed = (product.reviewed_manufacturer_sources || []).filter(link => /^https:\/\//i.test(link.url));
   const sources = reviewed.filter(link => !link.kind);
   const distributor = reviewed.filter(link => link.kind === "distributor" || link.kind === "document");
   return `<section class="source-lookup" aria-label="Tra cứu nguồn hãng">
     <h3>Nguồn hãng</h3>
-    <p class="muted">${esc(query)} datasheet</p>
+    <p class="muted">${esc(query)}</p>
     <div class="d-actions">
-      <a class="btn primary" href="${search("datasheet")}" target="_blank" rel="noopener noreferrer">Tìm trên Google ↗</a>
+      <a class="btn primary" href="${search(query)}" target="_blank" rel="noopener noreferrer">Tìm trên Google ↗</a>
       <button class="btn" type="button" data-manufacturer-search>Tra cứu trong ứng dụng</button>
-      <a class="btn" href="${search("official product")}" target="_blank" rel="noopener noreferrer">Tìm trang hãng ↗</a>
-      <a class="btn" href="${search("datasheet filetype:pdf")}" target="_blank" rel="noopener noreferrer">Tìm datasheet PDF ↗</a>
+      <a class="btn" href="${search(`${subject} official product`)}" target="_blank" rel="noopener noreferrer">Tìm trang hãng ↗</a>
+      <a class="btn" href="${search(`${query} filetype:pdf`)}" target="_blank" rel="noopener noreferrer">Tìm datasheet PDF ↗</a>
     </div>
     <form class="d-actions" data-manufacturer-page>
       <input name="page_url" type="url" aria-label="Link trang chứa tài liệu" placeholder="Dán link trang chứa tài liệu" required>
@@ -46,9 +33,12 @@ function manufacturerLookup(product) {
       <h4>Xem nội dung nguồn</h4>
       <div data-manufacturer-preview aria-live="polite"></div>
     </section>
+    <h4>Trang web đã mở được</h4>
+    <div data-manufacturer-references aria-live="polite"></div>
+    <div data-manufacturer-web-documents></div>
     ${sources.length ? `<h4>Nguồn hãng đã đối chiếu</h4><ul class="docs">${researchLinks(sources, true)}</ul>` : ""}
     ${distributor.length ? `<h4>Tài liệu từ nhà phân phối</h4><ul class="docs">${researchLinks(distributor, true)}</ul>` : ""}
-    ${documents.length ? `<h4>Tài liệu đã đính kèm</h4><ul class="docs">${documentLinks(documents)}</ul>` : ""}
+    <div data-manufacturer-attachments></div>
     <div data-manufacturer-results aria-live="polite"></div>
   </section>`;
 }
@@ -98,7 +88,7 @@ function manufacturerPreview(status) {
   const driveOnly = !pages.length && documents.length > 0 && documents.every(link => link.kind === "drive");
   return `
     <p class="muted">${driveOnly ? "Mở tài liệu trong Google Drive" : pages.length ? `Đã đọc ${pages.length} trang` : documents.length ? "Mở tài liệu từ liên kết bên dưới" : "Chưa lấy được nội dung trang"} ·
-      ${documents.length ? `Tìm thấy ${documents.length} tài liệu` : "Chưa thấy tài liệu khớp mã thiết bị"}</p>
+      ${documents.length ? `Tìm thấy ${documents.length} liên kết tài liệu` : "Chưa lấy được link tài liệu"}</p>
     ${documents.length ? `<ul class="docs">${researchLinks(documents)}</ul>` : ""}
     ${pages.map((page, index) => `
       <details class="source-page" ${index === 0 ? "open" : ""}>
@@ -114,19 +104,42 @@ function mountManufacturerLookup(panel, markup, item) {
   const button = panel.querySelector("[data-manufacturer-search]");
   const results = panel.querySelector("[data-manufacturer-results]");
   const preview = panel.querySelector("[data-manufacturer-preview]");
+  const references = panel.querySelector("[data-manufacturer-references]");
+  const webDocuments = panel.querySelector("[data-manufacturer-web-documents]");
+  const attachments = panel.querySelector("[data-manufacturer-attachments]");
+  const originalDocuments = productDocuments(item);
   const form = panel.querySelector("[data-manufacturer-page]");
   const render = () => {
     const search = item.manufacturerLookup;
     const reading = item.manufacturerPreview;
+    const saved = item.manufacturer_references || [];
+    const savedState = item.manufacturerSavedState || item.manufacturer_scan_reference?.state;
+    const isAttachment = link => link.origin === "attachment" || (savedState === "attached" && !link.origin);
+    const pageLinks = saved.filter(link => link.kind === "page");
+    const documentLinksFromWeb = saved.filter(link => link.kind !== "page" && !isAttachment(link));
+    const attached = saved.filter(isAttachment);
+    const attachedURLs = new Set(attached.map(link => link.url));
+    const originalLinks = originalDocuments.filter(link => !attachedURLs.has(link.href));
     button.disabled = Boolean(search?.pending || reading?.pending);
     form.querySelector("button").disabled = button.disabled;
-    preview.innerHTML = manufacturerPreview(reading || (search && !search.error ? search : null));
-    if (search?.pending) results.textContent = "Đang tìm trang sản phẩm…";
-    else if (search?.error) results.textContent = search.error;
-    else if (search?.sources?.length || search?.warning) {
-      results.innerHTML = `${search.warning ? `<p>${esc(search.warning)}</p>` : ""}
-        ${search.sources?.length ? `<h4>Kết quả tìm kiếm</h4><ul class="docs source-results">${researchLinks(search.sources, true)}</ul>` : ""}`;
-    } else if (search) results.textContent = "Chưa thấy kết quả khớp mã thiết bị.";
+    preview.innerHTML = manufacturerPreview(reading || (search?.lookup_state === "collected" ? search : null));
+    references.innerHTML = pageLinks.length && savedState !== "page_pending"
+      ? `<ul class="docs">${researchLinks(pageLinks, true)}</ul>`
+      : '<p class="muted">Chưa mở được trang web liên quan.</p>';
+    webDocuments.innerHTML = documentLinksFromWeb.length
+      ? `<h4>Tài liệu tìm được trên web</h4><ul class="docs">${researchLinks(documentLinksFromWeb)}</ul>`
+      : "";
+    attachments.innerHTML = attached.length || originalLinks.length
+      ? `<h4>Tài liệu đính kèm</h4><ul class="docs">${researchLinks(attached)}${documentLinks(originalLinks)}</ul>`
+      : "";
+    const status = reading || search;
+    const message = search?.pending ? "Đang tìm trên web…"
+      : status?.error || status?.warning
+        || (status?.lookup_state === "attached" ? `Đã tra cứu trên web. Hiện chỉ có tài liệu đính kèm. ${status.lookup_issue || ""}` : "")
+        || (status?.lookup_state === "documents" ? "Đã lưu tài liệu. Chưa mở được trang web liên quan." : "")
+        || status?.issue
+        || (status?.saved ? "Đã lưu liên kết vào kết quả quét." : "");
+    results.textContent = message;
     for (const control of panel.querySelectorAll("[data-read-source]")) {
       control.disabled = button.disabled;
     }
@@ -145,7 +158,13 @@ function mountManufacturerLookup(panel, markup, item) {
     if (!pageUrl) item.manufacturerPreview = null;
     const query = new URLSearchParams({ site: item.site, id: String(item.id) });
     const pending = send("POST", "/api/item/manufacturer?" + query, { page_url: pageUrl })
-      .then(data => { item[key] = data; })
+      .then(data => {
+        item[key] = data;
+        if (data.saved) {
+          item.manufacturer_references = data.manufacturer_references || [];
+          item.manufacturerSavedState = data.state;
+        }
+      })
       .catch(error => { item[key] = { error: error.message }; });
     item[key] = { pending };
     render();
@@ -168,7 +187,7 @@ function openItemAt(i) {
   if (it) openItem(it.site, it.id, true);
 }
 
-async function openItem(site, id, push = true) {
+async function openItem(site, id, push = true, selectedTab) {
   state.openIndex = state.list.findIndex((x) => x.site === site && String(x.id) === String(id));
   if (push) history.replaceState(null, '', toHash({ ...getRoute(), item: `${site}~${id}` }));
   $('#drawer').hidden = false; $('#scrim').hidden = false;
@@ -185,7 +204,7 @@ async function openItem(site, id, push = true) {
     if (e.name === 'AbortError') return;
     body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return;
   }
-  renderItem(d);
+  renderItem(d, selectedTab);
   body.scrollTop = 0;
   $('#closeBtn').focus({ preventScroll: true });
 }
@@ -252,7 +271,7 @@ function cleanHtml(clean) {
     ${!sp.length && !paras.length ? '<div class="empty"><b>Trang không có nội dung chính</b>Sau khi lọc, trang này không còn thông số hay mô tả nào. Website gốc có thể chưa cập nhật nội dung (ví dụ chỉ ghi “Nội dung đang cập nhật”).</div>' : ''}`;
 }
 
-function renderItem(d) {
+function renderItem(d, selectedTab) {
   const data = d.data || {};
   const md = data.metadata || {};
   const inline = (md.inlineImages || []).filter((x) => x && x.url);
@@ -349,7 +368,7 @@ function renderItem(d) {
       tb.innerHTML = `<div class="rawbar">Toàn bộ dữ liệu crawler lưu cho trang này (trừ trường markdown, đã hiện ở tab “Toàn bộ trang”).</div><pre class="raw">${esc(JSON.stringify({ id: d.cid, url: d.url, crawler_fields: data.crawler, ...rest, imageUrls: data.imageUrls }, null, 2))}</pre>`;
     }
   };
-  show(first);
+  show(tabs.some(([key]) => key === selectedTab) ? selectedTab : first);
   $('#openCanon')?.addEventListener('click', (e) => { e.preventDefault(); openItem(d.site, d.dup_of, true); });
   $$('.tabs button', body).forEach((b) => b.addEventListener('click', () => show(b.dataset.t)));
   $('#seeLive').addEventListener('click', () => { show('live'); $('.tabs', body).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
