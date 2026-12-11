@@ -101,6 +101,7 @@ type catalogManufacturerSpec struct {
 }
 
 type catalogManufacturerReference struct {
+	DownloadPage   string                    `json:"download_page,omitempty"`
 	URL            string                    `json:"url"`
 	Title          string                    `json:"title"`
 	Facts          string                    `json:"facts"`
@@ -127,6 +128,7 @@ type catalogContentResult struct {
 	Parts                  []catalogPart                  `json:"product_parts"`
 	Snapshot               *catalogProductSnapshot        `json:"-"`
 	refresh                bool
+	checkedDocuments       []string
 }
 
 func (input catalogContentResult) valid() bool {
@@ -499,7 +501,11 @@ func updateCatalogContent(ctx context.Context, db catalogContentWriter, input ca
 	var documents, details, sourceParts any
 	var archive string
 	if input.Snapshot != nil {
-		documents = documentURLsJSON(input.Snapshot.Source.URL, append(append([]string{}, officialSources...), input.Snapshot.Product.Documents...))
+		if input.checkedDocuments != nil {
+			documents = documentURLsJSON("", input.checkedDocuments)
+		} else {
+			documents = documentURLsJSON(input.Snapshot.Source.URL, append(append([]string{}, officialSources...), input.Snapshot.Product.Documents...))
+		}
 		details = sourceProductDetailsJSON(input.Snapshot.Product.productDetails())
 		sourceParts = sourcePartsJSON(input.Snapshot.Product.SourceParts)
 		archive, err = catalogSourceJSON(input.Snapshot.sourceRecord)

@@ -43,6 +43,8 @@ func (service *Service) serveAdmin(w http.ResponseWriter, r *http.Request) {
 		service.sites(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/issues":
 		service.issues(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/document":
+		service.downloadDocument(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/catalog/preview":
 		service.preview(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/catalog/retry-images":
