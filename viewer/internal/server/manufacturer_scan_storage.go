@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,6 +89,12 @@ func (scan *manufacturerScan) saveDetailResult(ctx context.Context, item source.
 	defer tx.Rollback()
 	saved, err := readManufacturerResultRow(tx.QueryRowContext(ctx, savedManufacturerResult, site, revision, result.ID))
 	if err == nil {
+		if result.replacedAttachment && saved.State != "verified" {
+			saved.Sources = slices.DeleteFunc(saved.Sources, func(link manufacturerLink) bool { return link.Origin == "web" })
+			saved.Documents = slices.DeleteFunc(saved.Documents, func(link manufacturerLink) bool {
+				return link.Origin == "web" && link.Content == ""
+			})
+		}
 		if saved.State != "page_pending" || len(result.Sources) == 0 {
 			result.Sources = mergeManufacturerLinks(saved.Sources, result.Sources)
 		}

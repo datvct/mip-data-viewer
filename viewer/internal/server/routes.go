@@ -27,6 +27,14 @@ func registerBrowseRoutes(mux *http.ServeMux, sources *source.Store, productImag
 		productImages.AttachProductResult(item)
 		if item["kind"] == "product" {
 			manufacturer.attach(item)
+			attachments := manufacturerAttachmentURLs(item)
+			addresses := make([]string, 0, len(attachments))
+			for _, link := range attachments {
+				if link.Kind != "download" {
+					addresses = append(addresses, link.URL)
+				}
+			}
+			item["manufacturer_attachment_urls"] = addresses
 			identity := manufacturerIdentityFor(item)
 			item["manufacturer_search_query"] = identity.datasheetQuery()
 			if links := reviewedLinksFor(identity); len(links) > 0 {

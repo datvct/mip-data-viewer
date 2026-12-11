@@ -64,6 +64,7 @@ type manufacturerScanResult struct {
 	Documents           []manufacturerLink `json:"documents,omitempty"`
 	References          []manufacturerLink `json:"manufacturer_references"`
 	providerUnavailable bool
+	replacedAttachment  bool
 	candidates          []manufacturerLink
 	pages               []manufacturerPage
 }

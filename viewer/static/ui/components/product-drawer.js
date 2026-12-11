@@ -55,7 +55,7 @@ function researchLinks(links, canReadPage = false) {
 }
 
 function productDocuments(product) {
-  const urls = product.data?.metadata?.documentUrls;
+  const urls = product.manufacturer_attachment_urls ?? product.data?.metadata?.documentUrls;
   if (!Array.isArray(urls)) return [];
   return urls.slice(0, 20).flatMap(value => {
     if (typeof value !== "string" || !value.trim()) return [];

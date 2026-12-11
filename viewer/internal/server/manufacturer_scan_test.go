@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -481,21 +482,24 @@ func TestManufacturerCrawlerKeepsSearchingAfterDocumentOnlyHits(t *testing.T) {
 	}
 }
 
-func TestManufacturerPastedPDFRemainsDocumentOnly(t *testing.T) {
+func TestManufacturerPastedFilesRemainDocumentOnly(t *testing.T) {
 	const site = "test.example"
 	scan := newManufacturerScanFixture(t, site, 1)
-	request := httptest.NewRequest(http.MethodPost, "/api/item/manufacturer?site="+site+"&id=1",
-		strings.NewReader(`{"page_url":"https://brand.example/datasheet.pdf"}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	scan.lookupHandler(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"lookup_state":"documents"`) {
-		t.Fatalf("unexpected PDF lookup: %s", response.Body.String())
+	for _, name := range []string{"datasheet.pdf", "specs.xlsx", "model.step", "drawing.zip", "notes.rtf"} {
+		request := httptest.NewRequest(http.MethodPost, "/api/item/manufacturer?site="+site+"&id=1",
+			strings.NewReader(`{"page_url":"https://brand.example/`+name+`"}`))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		scan.lookupHandler(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"lookup_state":"documents"`) ||
+			!strings.Contains(response.Body.String(), name) {
+			t.Fatalf("unexpected file lookup for %s: %s", name, response.Body.String())
+		}
 	}
 	found := httptest.NewRecorder()
 	scan.serveResults(found, httptest.NewRequest(http.MethodGet, "/api/manufacturer/batch?site="+site+"&results=1&filter=found", nil), site)
 	if found.Code != http.StatusOK || !strings.Contains(found.Body.String(), `"items":[]`) {
-		t.Fatalf("PDF appears in pages filter: %s", found.Body.String())
+		t.Fatalf("downloaded file appears in pages filter: %s", found.Body.String())
 	}
 }
 
@@ -512,6 +516,48 @@ func TestManufacturerRelevanceUsesFilenameAndIndexedTextForExtensionlessDocument
 	}
 	if relevant(manufacturerLink{URL: address, Title: "Unrelated file", Content: "Another brand HXV series"}) {
 		t.Fatal("unrelated file was treated as a product document")
+	}
+}
+
+func TestManufacturerAttachmentRepairsRepeatedImportedURL(t *testing.T) {
+	const address = "https://acme.example/files/catalog_XYZ_2024.pdf"
+	const viewer = "https://acme.example/view?file=https%3A%2F%2Fcdn.example%2Fcatalog.pdf"
+	item := source.M{
+		"url": "https://dealer.example/item",
+		"data": json.RawMessage(`{"metadata":{"documentUrls":[` +
+			strconv.Quote(address+address) + `,` + strconv.Quote(viewer) + `]}}`),
+	}
+	attachments := manufacturerAttachmentURLs(item)
+	if len(attachments) != 2 || attachments[0].URL != address || attachments[0].Kind != "download" ||
+		attachments[1].URL != viewer {
+		t.Fatalf("unexpected normalized attachments: %+v", attachments)
+	}
+	if series := manufacturerCrawlSeries("XYZ8000-60", attachments); series != "XYZ" {
+		t.Fatalf("expected recovered datasheet to supply series hint, got %q", series)
+	}
+}
+
+func TestManufacturerReplacementPrefersPageWithMatchingDatasheet(t *testing.T) {
+	const wrongPage = "https://acme.example/another-series-product"
+	const rightPage = "https://acme.example/matching-series-product"
+	const wrongPDF = "https://acme.example/series-small.pdf"
+	const rightPDF = "https://acme.example/series-large.pdf"
+	resolver := newManufacturerResolver(t.Context())
+	resolver.documents[wrongPDF] = "Model XYZ3000-60"
+	resolver.documents[rightPDF] = "Model XYZ8000-60"
+	result := manufacturerScanResult{
+		Sources: []manufacturerLink{{URL: wrongPage}, {URL: rightPage}},
+		Documents: []manufacturerLink{
+			{URL: wrongPDF, PageURL: wrongPage},
+			{URL: rightPDF, PageURL: rightPage},
+		},
+		pages: []manufacturerPage{{URL: wrongPage}, {URL: rightPage}},
+	}
+	resolver.preferReplacementDatasheet(t.Context(), &result, "XYZ8000-60")
+	if len(result.Sources) != 1 || result.Sources[0].URL != rightPage || len(result.Documents) != 1 ||
+		result.Documents[0].URL != rightPDF || result.Documents[0].Content != "XYZ8000-60" ||
+		len(result.pages) != 1 || result.pages[0].URL != rightPage {
+		t.Fatalf("did not prioritize the exact replacement document: %+v", result)
 	}
 }
 

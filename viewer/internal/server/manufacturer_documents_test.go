@@ -118,6 +118,30 @@ func TestExtractPageDocumentsRetainsAttachmentViewersAndEmbeddedLinks(t *testing
 	}
 }
 
+func TestExtractMixedTechnicalFileFormats(t *testing.T) {
+	base, _ := url.Parse("https://example.test/products/meter")
+	links := extractPageDocuments(strings.NewReader(`
+		<a href="/specs.CSV">Specifications</a>
+		<a href="/cad/mount.STEP">3D model</a>
+		<a href="/files/manual.ODT">Manual</a>
+		<a href="/pack.7z">Technical bundle</a>
+		<a href="https://docs.google.com/spreadsheets/d/abcdef123456/edit">Specification table</a>
+		<a href="https://docs.google.com/spreadsheets/create">New sheet</a>
+		<a href="/about.html">About</a>
+	`), base)
+	if len(links) != 5 {
+		t.Fatalf("unexpected extracted files: %+v", links)
+	}
+	for _, link := range links[:4] {
+		if link.Kind != "document" || link.PageURL != base.String() {
+			t.Fatalf("unexpected technical file: %+v", link)
+		}
+	}
+	if links[4].Kind != "shared" {
+		t.Fatalf("Google Sheet was not identified as a shared document: %+v", links[4])
+	}
+}
+
 func TestInspectManufacturerDownloadIdentifiesResponseType(t *testing.T) {
 	type responseCase struct {
 		mime, disposition, body, want string
@@ -126,8 +150,19 @@ func TestInspectManufacturerDownloadIdentifiesResponseType(t *testing.T) {
 		{"application/pdf", `inline; filename="PCL Series.pdf"`, "%PDF-1.6", "PCL Series.pdf"},
 		{"application/octet-stream", "", "%PDF-1.6", "Tài liệu PDF"},
 		{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `attachment; filename="Specs.xlsx"`, "PK", "Specs.xlsx"},
+		{"application/vnd.ms-excel.sheet.macroEnabled.12", "", "PK", "Tài liệu Excel"},
+		{"application/vnd.oasis.opendocument.presentation", "", "PK", "Tài liệu OpenDocument"},
+		{"text/csv; charset=utf-8", "", "Model,Voltage\nT100,24", "Tài liệu CSV"},
+		{"application/octet-stream", "", "{\\rtf1 Product data}", "Tài liệu RTF"},
+		{"application/octet-stream", "", "ISO-10303-21;\nHEADER;", "Bản vẽ STEP"},
+		{"application/octet-stream", `attachment; filename="Manual.custom"`, "file data", "Manual.custom"},
+		{"image/tiff", `inline; filename="Scan.tif"`, "file data", "Scan.tif"},
+		{"application/zip", "", "PK", "Tài liệu ZIP"},
+		{"application/octet-stream", "", "PK\x03\x04", "Tệp dạng ZIP"},
+		{"application/octet-stream", `attachment; filename="Manual.custom"`, "<!DOCTYPE HTML><html>Login</html>", ""},
+		{"text/plain", "", "Service status", ""},
+		{"application/json", "", `{"status":"OK"}`, ""},
 		{"text/html", `inline; filename="PCL Series.pdf"`, "<html>Login</html>", ""},
-		{"application/zip", "", "PK", ""},
 	}
 	for _, fixture := range cases {
 		transport := manufacturerDownloadTestTransport(func(request *http.Request) (*http.Response, error) {

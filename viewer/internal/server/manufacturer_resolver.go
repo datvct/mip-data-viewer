@@ -217,7 +217,11 @@ func manufacturerAttachmentURLs(item source.M) []manufacturerLink {
 	}
 	var links []manufacturerLink
 	for _, raw := range data.Metadata.DocumentURLs {
-		target, err := base.Parse(raw)
+		normalized := normalizeDocumentURL(raw)
+		if normalized == "" {
+			continue
+		}
+		target, err := base.Parse(normalized)
 		if err == nil && manufacturerCrawlURL(target) {
 			title := documentURLName(target)
 			if title == "" {
@@ -227,10 +231,13 @@ func manufacturerAttachmentURLs(item source.M) []manufacturerLink {
 			if kind == "" {
 				kind = "document"
 			}
+			if normalized != strings.TrimSpace(raw) && kind == "document" {
+				kind = "download"
+			}
 			links = append(links, manufacturerLink{URL: target.String(), Title: title, Kind: kind})
 		}
 	}
-	return links
+	return mergeManufacturerLinks(nil, links)
 }
 
 func manufacturerSeriesHint(attachments []manufacturerLink) string {
@@ -561,6 +568,7 @@ func (resolver *manufacturerResolver) verifyDocuments(ctx context.Context, resul
 func manufacturerDocumentScore(link manufacturerLink, model string) int {
 	target, err := url.Parse(link.URL)
 	if err != nil || (!strings.EqualFold(path.Ext(documentURLName(target)), ".pdf") &&
+		!strings.EqualFold(path.Ext(link.Title), ".pdf") &&
 		!(link.Kind == "download" && downloadLabel.MatchString(link.Title))) {
 		return 0
 	}

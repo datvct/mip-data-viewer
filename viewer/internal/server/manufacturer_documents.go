@@ -97,7 +97,7 @@ func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, m
 	if err != nil {
 		return manufacturerPage{}
 	}
-	request.Header.Set("Accept", "text/html, application/xhtml+xml, application/pdf, */*;q=0.5")
+	request.Header.Set("Accept", "text/html, application/xhtml+xml, */*;q=0.8")
 	response, err := documentPageClient.Do(request)
 	if err != nil {
 		return manufacturerPage{}

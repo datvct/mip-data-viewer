@@ -180,7 +180,8 @@ func (scan *manufacturerScan) lookupHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var pageURL string
-	if raw := strings.TrimSpace(input.PageURL); raw != "" {
+	var repairedFile bool
+	if raw := normalizeDocumentURL(input.PageURL); raw != "" {
 		page, parseErr := url.Parse(raw)
 		if parseErr != nil || !documentWebURL(page) {
 			fail(http.StatusBadRequest, "Hãy nhập link HTTP hoặc HTTPS của trang sản phẩm.")
@@ -188,19 +189,28 @@ func (scan *manufacturerScan) lookupHandler(w http.ResponseWriter, r *http.Reque
 		}
 		page.Fragment = ""
 		pageURL = page.String()
+		repairedFile = raw != strings.TrimSpace(input.PageURL) && manufacturerDocumentKind(page) == "document"
 	}
-	scan.respondToLookup(w, r, item, identity, query, pageURL, revision.UnixNano(), started)
+	scan.respondToLookup(w, r, item, identity, query, pageURL, repairedFile, revision.UnixNano(), started)
 }
 
 func (scan *manufacturerScan) respondToLookup(w http.ResponseWriter, r *http.Request, item source.M,
-	identity manufacturerIdentity, query, pageURL string, revision int64, started time.Time) {
+	identity manufacturerIdentity, query, pageURL string, repairedFile bool, revision int64, started time.Time) {
 	ctx, cancel := context.WithTimeout(r.Context(), 34*time.Second)
 	defer cancel()
 	site := item["site"].(string)
 	id := item["id"].(int64)
 	resolver := newManufacturerResolver(ctx)
 	var result manufacturerScanResult
-	if pageURL != "" {
+	if repairedFile {
+		result = newManufacturerCrawlResult(identity)
+		result.Documents = resolveManufacturerDownloads(ctx, []manufacturerLink{{URL: pageURL, Kind: "download", Origin: "manual"}})
+		if len(result.Documents) == 0 {
+			result = resolver.crawl(ctx, item, false)
+		} else {
+			result.State, result.Issue = "documents", ""
+		}
+	} else if pageURL != "" {
 		address, _ := url.Parse(pageURL)
 		result = newManufacturerCrawlResult(identity)
 		resolver.crawlLinks(ctx, &result, []manufacturerLink{{URL: pageURL, Title: address.Hostname()}}, nil)

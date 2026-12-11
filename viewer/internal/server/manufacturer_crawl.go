@@ -47,6 +47,13 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 			}
 		}
 	}
+	if slices.ContainsFunc(attachments, func(link manufacturerLink) bool { return link.Kind == "download" }) {
+		working := resolveManufacturerDownloads(ctx, attachments)
+		if len(working) < len(attachments) && len(result.Sources) > 0 {
+			resolver.preferReplacementDatasheet(ctx, &result, identity.lookupTerm())
+		}
+		attachments = working
+	}
 	hasWebDocuments := len(result.Documents) > 0
 	for i := range attachments {
 		attachments[i].Origin = "attachment"
@@ -66,6 +73,43 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 		}
 	}
 	return result
+}
+
+func (resolver *manufacturerResolver) preferReplacementDatasheet(ctx context.Context, result *manufacturerScanResult, model string) {
+	exactPages := make(map[string]bool)
+	for _, page := range result.pages {
+		if manufacturerPageEvidence(page, model) != "" || manufacturerExactCode(page.Text, model) {
+			exactPages[manufacturerLinkKey(page.URL)] = true
+		}
+	}
+	var candidates []manufacturerLink
+	for _, link := range result.Documents {
+		if link.PageURL != "" && slices.ContainsFunc(result.Sources, func(page manufacturerLink) bool {
+			return manufacturerLinkKey(page.URL) == manufacturerLinkKey(link.PageURL)
+		}) {
+			candidates = append(candidates, link)
+		}
+	}
+	match := manufacturerScanResult{Model: model}
+	resolver.verifyDocuments(ctx, &match, candidates, true)
+	if len(exactPages) == 0 && len(match.Documents) == 0 {
+		return
+	}
+	if len(match.Documents) > 0 {
+		exactPages[manufacturerLinkKey(match.Documents[0].PageURL)] = true
+		result.Documents = match.Documents
+		result.replacedAttachment = true
+	} else {
+		result.Documents = slices.DeleteFunc(result.Documents, func(link manufacturerLink) bool {
+			return link.PageURL != "" && !exactPages[manufacturerLinkKey(link.PageURL)]
+		})
+	}
+	result.Sources = slices.DeleteFunc(result.Sources, func(page manufacturerLink) bool {
+		return !exactPages[manufacturerLinkKey(page.URL)]
+	})
+	result.pages = slices.DeleteFunc(result.pages, func(page manufacturerPage) bool {
+		return !exactPages[manufacturerLinkKey(page.URL)]
+	})
 }
 
 func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, result *manufacturerScanResult, identity manufacturerIdentity, original, series string,
