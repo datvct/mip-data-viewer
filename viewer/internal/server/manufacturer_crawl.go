@@ -15,6 +15,7 @@ import (
 )
 
 var errManufacturerSearchUnrelated = errors.New("Công cụ tìm kiếm trả về các liên kết lạc đề. Cần thử lại.")
+var errManufacturerSearchDeferred = errors.New("Các nguồn đã phản hồi chưa có kết quả khớp mã thiết bị. Cần thử lại khi OpenSERP sẵn sàng.")
 var errManufacturerPageUnread = errors.New("Đã tìm thấy liên kết có thể liên quan, nhưng chưa đọc được trang khớp mã thiết bị.")
 var unavailableManufacturerHeading = regexp.MustCompile(`(?i)^\s*(?:(?:error\s+)?(?:403|404|410)\b|page not found\b|access denied\b|just a moment\b|verify (?:that )?you are human\b|không tìm thấy trang\b)`)
 var publisherProductIDSuffix = regexp.MustCompile(`-\d+$`)
@@ -37,7 +38,11 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 	}
 	var err error
 	if len(result.Sources) == 0 {
-		search, cancel := context.WithTimeout(ctx, 36*time.Second)
+		budget := 36 * time.Second
+		if resolver.batch {
+			budget = 55 * time.Second
+		}
+		search, cancel := context.WithTimeout(ctx, budget)
 		site, _ := item["site"].(string)
 		err = resolver.searchCrawlPages(search, &result, identity, site, original, series, attachments, relevant, retry)
 		cancel()
@@ -68,7 +73,8 @@ func (resolver *manufacturerResolver) crawl(ctx context.Context, item source.M, 
 	if err != nil {
 		result.State, result.Issue = "retry", err.Error()
 		result.providerUnavailable = ctx.Err() == nil &&
-			!errors.Is(err, errManufacturerSearchUnrelated) && !errors.Is(err, errManufacturerPageUnread)
+			!errors.Is(err, errManufacturerSearchUnrelated) && !errors.Is(err, errManufacturerPageUnread) &&
+			!errors.Is(err, errManufacturerSearchDeferred)
 	}
 	if len(result.Documents) > 0 {
 		result.State, result.providerUnavailable = "attached", false
@@ -126,6 +132,10 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 	}
 	query := result.Query
 	subject := strings.TrimSuffix(query, " datasheet")
+	if manufacturerDescriptiveRange.MatchString(identity.lookupTerm()) {
+		subject = identity.describeProductQuery()
+		query = subject
+	}
 	var attempts []attempt
 	if resolver.batch {
 		attempts = append(attempts,
@@ -162,7 +172,11 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 	var responded bool
 	var unrelated bool
 	var foundPageCandidate bool
-	search, cancel := context.WithTimeout(ctx, 21*time.Second)
+	budget := 21 * time.Second
+	if resolver.batch {
+		budget = 40 * time.Second
+	}
+	search, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	for i := 0; i < len(attempts); i++ {
 		if search.Err() != nil {
@@ -317,9 +331,15 @@ func (resolver *manufacturerResolver) searchCrawlPages(ctx context.Context, resu
 		return nil
 	}
 	if foundPageCandidate || len(indexed) > 0 || slices.ContainsFunc(refs, manufacturerPageCandidate) {
+		if errors.Is(providerErrors, errOpenSERPCooldown) || errors.Is(providerErrors, errOpenSERPQueue) {
+			return errManufacturerPageUnread
+		}
 		return errors.Join(errManufacturerPageUnread, providerErrors)
 	}
 	if unrelated && len(result.Documents) == 0 {
+		if errors.Is(providerErrors, errOpenSERPCooldown) || errors.Is(providerErrors, errOpenSERPQueue) {
+			return errManufacturerSearchDeferred
+		}
 		return errors.Join(errManufacturerSearchUnrelated, providerErrors)
 	}
 	if responded {

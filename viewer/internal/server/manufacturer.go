@@ -114,6 +114,23 @@ func (identity manufacturerIdentity) datasheetQuery() string {
 	return strings.Join(strings.Fields(term+" "+identity.Brand+" datasheet"), " ")
 }
 
+var manufacturerWayCount = regexp.MustCompile(`(?i)\b\d+\s*-?\s*way\b`)
+var manufacturerFrequencyPunctuation = strings.NewReplacer("-", " ", "~", " ", "–", " ")
+var manufacturerFrequencyUnit = regexp.MustCompile(`(?i)(\d)\s*(ghz|mhz|khz|hz)\b`)
+
+func (identity manufacturerIdentity) describeProductQuery() string {
+	term := identity.lookupTerm()
+	ways := manufacturerWayCount.FindString(term)
+	if ways == "" {
+		ways = manufacturerWayCount.FindString(identity.Title)
+	}
+	term = manufacturerWayCount.ReplaceAllString(term, "")
+	term = manufacturerDescriptiveRange.ReplaceAllStringFunc(term, func(span string) string {
+		return manufacturerFrequencyUnit.ReplaceAllString(manufacturerFrequencyPunctuation.Replace(span), "${1} ${2}")
+	})
+	return strings.Join(strings.Fields(identity.Brand+" "+strings.ReplaceAll(ways, "-", " ")+" "+term), " ")
+}
+
 func (identity manufacturerIdentity) lookupTerm() string {
 	model := identity.Model
 	if model == "" {

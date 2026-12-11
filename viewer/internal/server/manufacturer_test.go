@@ -92,6 +92,17 @@ func TestSearchManufacturerCallsSearXNG(t *testing.T) {
 	}
 }
 
+func TestManufacturerDescriptiveQueryIncludesPortCountAndFrequency(t *testing.T) {
+	identity := manufacturerIdentity{
+		Brand: "Tojoin",
+		SKU:   "Power Splitter 0.8 – 5.5GHz",
+		Title: "Power Splitter 0.8 – 5.5GHz, 2-way",
+	}
+	if got := identity.describeProductQuery(); got != "Tojoin 2 way Power Splitter 0.8 5.5 GHz" {
+		t.Fatalf("unexpected descriptive query: %q", got)
+	}
+}
+
 func TestManufacturerIdentityPrefersModelOverSellerSKU(t *testing.T) {
 	got := manufacturerIdentityFor(source.M{
 		"sku": "seller-123", "brand": "Ainuo",

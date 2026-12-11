@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -24,34 +23,47 @@ var manufacturerWebSearchClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+const openSERPResponseTimeout = 15 * time.Second
+
+var errOpenSERPCooldown = errors.New("OpenSERP đang tạm nghỉ sau khi phản hồi chậm hoặc giới hạn truy vấn.")
+var errOpenSERPQueue = errors.New("Chưa đến lượt gửi truy vấn tới OpenSERP.")
+var errOpenSERPResponseDeadline = errors.New("OpenSERP response deadline")
+
 func configuredManufacturerWebSearches() []manufacturerWebSearch {
 	var providers []manufacturerWebSearch
 	if key := strings.TrimSpace(os.Getenv("SERPER_API_KEY")); key != "" {
 		providers = append(providers, manufacturerWebSearch{"google", 5 * time.Second, newSerperSearch(key, "https://google.serper.dev/search")})
 	}
 	if endpoint := strings.TrimSpace(os.Getenv("OPENSERP_URL")); endpoint != "" {
-		providers = append(providers, manufacturerWebSearch{"openserp", 12 * time.Second, newOpenSERPSearch(endpoint)})
+		providers = append(providers, manufacturerWebSearch{"openserp", 40 * time.Second, newOpenSERPSearch(endpoint)})
 	}
 	return providers
 }
 
 func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacturerLink, error) {
-	var retryAfter atomic.Int64
-	var busy atomic.Bool
+	var retryAfter time.Time
+	slot := make(chan struct{}, 1)
 	return func(ctx context.Context, query string) ([]manufacturerLink, error) {
-		if !busy.CompareAndSwap(false, true) {
-			return nil, errors.New("OpenSERP đang xử lý truy vấn khác.")
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		case <-ctx.Done():
+			return nil, errOpenSERPQueue
 		}
-		defer busy.Store(false)
-		if time.Now().UnixNano() < retryAfter.Load() {
-			return nil, errors.New("OpenSERP đang tạm nghỉ sau khi phản hồi chậm hoặc giới hạn truy vấn.")
+		if ctx.Err() != nil {
+			return nil, errOpenSERPQueue
+		}
+		if time.Now().Before(retryAfter) {
+			return nil, errOpenSERPCooldown
 		}
 		endpoint, err := webSearchEndpoint(base, "google/search")
 		if err != nil {
 			return nil, fmt.Errorf("OPENSERP_URL: %w", err)
 		}
 		endpoint.RawQuery = url.Values{"text": {query}, "format": {"json"}, "limit": {"10"}}.Encode()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+		requestCtx, cancel := context.WithTimeoutCause(ctx, openSERPResponseTimeout, errOpenSERPResponseDeadline)
+		defer cancel()
+		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -68,9 +80,9 @@ func newOpenSERPSearch(base string) func(context.Context, string) ([]manufacture
 		}
 		if err := requestManufacturerSearch(request, "OpenSERP", &result); err != nil {
 			var status manufacturerSearchHTTPError
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
+			if errors.Is(context.Cause(requestCtx), errOpenSERPResponseDeadline) ||
 				(errors.As(err, &status) && (status.code == http.StatusTooManyRequests || status.code == http.StatusGatewayTimeout)) {
-				retryAfter.Store(time.Now().Add(time.Minute).UnixNano())
+				retryAfter = time.Now().Add(time.Minute)
 			}
 			return nil, err
 		}

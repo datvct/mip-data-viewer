@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,8 +48,61 @@ func TestOpenSERPReportsResponseTimeout(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "OpenSERP không trả kết quả trong thời gian chờ") {
 			t.Fatalf("unexpected timeout (headers sent %t): %v", headersSent, err)
 		}
-		if _, err := search(t.Context(), "AXH Acme datasheet"); err == nil || !strings.Contains(err.Error(), "OpenSERP đang tạm nghỉ") {
-			t.Fatalf("expected a cooldown after the timeout, got %v", err)
+	}
+}
+
+func TestOpenSERPQueuesConcurrentSearches(t *testing.T) {
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query().Get("text")
+		started <- query
+		if query == "first" {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
 		}
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	defer service.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	search := newOpenSERPSearch(service.URL)
+	finished := make(chan error, 2)
+	go func() { _, err := search(ctx, "first"); finished <- err }()
+	<-started
+	go func() { _, err := search(ctx, "second"); finished <- err }()
+	select {
+	case err := <-finished:
+		close(release)
+		t.Fatalf("queued request returned before the first one finished: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	for range 2 {
+		if err := <-finished; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if query := <-started; query != "second" {
+		t.Fatalf("unexpected queued request %q", query)
+	}
+}
+
+func TestOpenSERPBacksOffAfterGatewayTimeout(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusGatewayTimeout)
+	}))
+	search := newOpenSERPSearch(service.URL)
+	_, err := search(t.Context(), "first")
+	service.Close()
+	var status manufacturerSearchHTTPError
+	if !errors.As(err, &status) || status.code != http.StatusGatewayTimeout {
+		t.Fatalf("expected gateway timeout, got %v", err)
+	}
+	if _, err := search(t.Context(), "second"); !errors.Is(err, errOpenSERPCooldown) {
+		t.Fatalf("expected cooldown, got %v", err)
 	}
 }
