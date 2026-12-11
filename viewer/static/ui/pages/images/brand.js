@@ -1,3 +1,6 @@
+import { downloadImage } from './api.js';
+import { prepareImage } from './image-source.js';
+
 const defaults = { x: 100, y: 100, size: 25, opacity: 100, angle: 0 };
 const fields = Object.keys(defaults);
 const textStorage = "mip-brand-text";
@@ -6,10 +9,10 @@ const textDefaults = {
   color: "#17252b", font: "sans-serif", bold: true, outline: false,
 };
 
-export function makeTextLayer(canvas, text) {
+export function makeTextLayer(text) {
   const layer = document.createElement("canvas");
   const context = layer.getContext("2d");
-  const fontSize = Math.max(72, Math.min(256, Math.ceil(canvas.width / 8)));
+  const fontSize = 192;
   const font = `${text.bold ? "700" : "400"} ${fontSize}px ${text.font}`;
   context.font = font;
   const metrics = context.measureText(text.content);
@@ -32,6 +35,17 @@ export function makeTextLayer(canvas, text) {
   }
   context.fillText(text.content, padding + left, padding + ascent);
   return layer;
+}
+
+function newLogoId() {
+  // getRandomValues is available on LAN addresses served over HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function copyLogoLayer(logo, config) {
+  const name = logo.name.endsWith(" (bản sao)") ? logo.name : `${logo.name} (bản sao)`;
+  return { ...logo, id: newLogoId(), name, config };
 }
 
 function openLibrary() {
@@ -77,9 +91,9 @@ export function layerGeometry(canvas, image, config) {
   };
 }
 
-export function drawLogo(canvas, image, config) {
+export function drawLogo(canvas, image, config, imageSize = canvas) {
   const context = canvas.getContext("2d");
-  const { x, y, width, height, angle } = layerGeometry(canvas, image, config);
+  const { x, y, width, height, angle } = layerGeometry(imageSize, image, config);
   context.save();
   context.translate(x, y);
   context.rotate(angle);
@@ -103,15 +117,15 @@ export function hitBrandLayer(canvas, layers, point) {
 }
 
 async function drawBrand(canvas, brand) {
-  if (brand.logo) {
-    const mark = await createImageBitmap(brand.logo.file);
+  for (const logo of brand.logos ?? []) {
+    const mark = await createImageBitmap(logo.file);
     try {
-      drawLogo(canvas, mark, brand.logo.config);
+      drawLogo(canvas, mark, logo.config);
     } finally {
       mark.close();
     }
   }
-  if (brand.text) drawLogo(canvas, makeTextLayer(canvas, brand.text), brand.text);
+  if (brand.text) drawLogo(canvas, makeTextLayer(brand.text), brand.text);
 }
 
 export async function applyBrand(source, brand, type = "image/png") {
@@ -134,60 +148,81 @@ export async function applyBrand(source, brand, type = "image/png") {
   }
 }
 
-export function mountBrandLibrary($, isBusy) {
+export function mountBrandLibrary($, isBusy, onPreview) {
+  const panel = $("brand-panel");
+  const tabs = panel.querySelectorAll("[data-brand-tab]");
   const select = $("brand-logo");
+  const activeSelect = $("brand-active-logo");
+  const layerCount = $("brand-layer-count");
   const preview = $("brand-preview");
   const position = $("brand-position");
   const status = $("brand-status");
+  const logoCount = $("brand-logo-count");
+  const logoCard = $("brand-logo-card");
   const logos = new Map();
+  const bitmapCache = new Map();
+  const savedSelection = { logos: new Map(), activeId: "" };
+  let selection = savedSelection;
   const database = Promise.resolve().then(openLibrary);
-  let generation = 0;
   let disposed = false;
-  let logoBitmap;
-  let logoFile;
   let textLayer;
   let textKey;
   let frame = 0;
   let drag;
+  let loadingFromURL = false;
+  let uploadQueue = Promise.resolve();
 
-  const current = () => logos.get(select.value);
-  const logoSnapshot = () => {
-    const logo = current();
-    return logo && { ...logo, config: { ...logo.config } };
-  };
-  const text = { ...textDefaults };
+  function current() {
+    return selection.logos.get(selection.activeId);
+  }
+  const cloneLogo = (logo) => ({ ...logo, config: { ...logo.config } });
+  const savedText = { ...textDefaults };
   try {
-    Object.assign(text, JSON.parse(localStorage.getItem(textStorage)) ?? {});
+    Object.assign(savedText, JSON.parse(localStorage.getItem(textStorage)) ?? {});
   } catch {
     // The editor can still use text for the current session.
   }
+  let text = savedText;
   const snapshot = () => {
-    const logo = logoSnapshot();
+    const activeLogos = Array.from(selection.logos.values(), cloneLogo);
     const content = text.content.trim();
     const activeText = text.enabled && content ? { ...text, content } : undefined;
-    return (logo || activeText) ? { logo, text: activeText } : undefined;
+    return (activeLogos.length || activeText) ? { logos: activeLogos, text: activeText } : undefined;
   };
   const field = (name) => $("brand-" + name);
+  const numericFields = fields.flatMap((name) => [field(name), field("text-" + name)]);
+  const numbers = new Map(numericFields.map((input) => [input, $(input.id + "-number")]));
   const report = (error) => {
     if (!disposed) status.textContent = error?.message || "Không thể truy cập thư viện logo.";
   };
+  function selectTab(kind) {
+    if (panel.dataset.activeLayer === kind) return;
+    panel.dataset.activeLayer = kind;
+    for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.brandTab === kind));
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => selectTab(tab.dataset.brandTab));
+  }
 
   function layers() {
     const result = [];
-    const logo = current();
-    if (logo && logo.file === logoFile && logoBitmap) {
-      result.push({ image: logoBitmap, config: logo.config, logo });
+    for (const logo of selection.logos.values()) {
+      const image = bitmapCache.get(logo.id)?.bitmap;
+      if (image) result.push({ image, config: logo.config, logo, kind: "logo" });
     }
     if (text.enabled && text.content.trim() && textLayer) {
-      result.push({ image: textLayer, config: text });
+      result.push({ image: textLayer, config: text, kind: "text" });
     }
     return result;
   }
 
   function paint() {
     frame = 0;
+    const brandLayers = layers();
     preview.getContext("2d").clearRect(0, 0, preview.width, preview.height);
-    for (const { image, config } of layers()) drawLogo(preview, image, config);
+    for (const { image, config } of brandLayers) drawLogo(preview, image, config);
+    onPreview(brandLayers);
   }
 
   function schedulePaint() {
@@ -197,59 +232,133 @@ export function mountBrandLibrary($, isBusy) {
   function syncPosition(logo) {
     const config = logo?.config ?? text;
     const prefix = logo ? "" : "text-";
-    for (const axis of ["x", "y"]) field(prefix + axis).value = config[axis];
+    for (const axis of ["x", "y"]) setNumericField(field(prefix + axis), config[axis]);
     if (!logo) return;
     const preset = `${config.x},${config.y}`;
     position.value = Array.from(position.options).some((option) => option.value === preset) ? preset : "";
   }
 
+  function syncAngle(input, angle) {
+    input.querySelector("[data-custom-angle]")?.remove();
+    if (![0, -35, 35].includes(angle)) {
+      const option = new Option(`${angle}°`, angle);
+      option.dataset.customAngle = "";
+      input.add(option);
+    }
+    setNumericField(input, angle);
+  }
+
+  function syncNumber(input) {
+    numbers.get(input).value = Math.round(Number(input.value));
+  }
+
+  function setNumericField(input, value) {
+    input.value = value;
+    syncNumber(input);
+  }
+
+  function syncLayerOptions() {
+    const activeLogos = [...selection.logos.values()];
+    if (activeSelect.options.length !== activeLogos.length ||
+      activeLogos.some((logo, index) => activeSelect.options[index].value !== logo.id)) {
+      activeSelect.replaceChildren(...activeLogos.map((logo) => new Option(logo.name, logo.id)));
+    }
+    activeSelect.value = selection.activeId;
+    layerCount.textContent = `(${activeLogos.length})`;
+  }
+
+  function syncBitmaps() {
+    for (const [id, entry] of bitmapCache) {
+      if (selection.logos.get(id)?.file === entry.file) continue;
+      entry.bitmap?.close();
+      bitmapCache.delete(id);
+    }
+    return Promise.all(Array.from(selection.logos.values(), (logo) => {
+      const cached = bitmapCache.get(logo.id);
+      if (cached) return cached.ready;
+      const entry = { file: logo.file };
+      entry.ready = createImageBitmap(logo.file).then((bitmap) => {
+        if (disposed || bitmapCache.get(logo.id) !== entry) {
+          bitmap.close();
+          return;
+        }
+        entry.bitmap = bitmap;
+        schedulePaint();
+      }).catch((error) => {
+        if (bitmapCache.get(logo.id) !== entry) return;
+        bitmapCache.delete(logo.id);
+        throw error;
+      });
+      bitmapCache.set(logo.id, entry);
+      return entry.ready;
+    }));
+  }
+
   async function render() {
-    const version = ++generation;
-    const brand = snapshot();
-    const logo = brand?.logo;
-    $("brand-options").hidden = $("brand-delete").hidden = !logo;
+    const logo = current();
+    syncLayerOptions();
+    $("brand-options").hidden = !logo;
+    $("brand-delete").hidden = !logo || !logos.has(logo.id);
     $("brand-text-options").hidden = !text.enabled;
-    preview.hidden = !brand;
-    if (brand?.text) {
-      const { content, color, font, bold, outline } = brand.text;
+    const content = text.enabled ? text.content.trim() : "";
+    preview.hidden = !selection.logos.size && !content;
+    if (content) {
+      const { color, font, bold, outline } = text;
       const key = JSON.stringify([content, color, font, bold, outline]);
       if (key !== textKey) {
-        textLayer = makeTextLayer(preview, brand.text);
+        textLayer = makeTextLayer({ ...text, content });
         textKey = key;
       }
     }
     if (logo) {
-      for (const name of fields) field(name).value = logo.config[name];
+      for (const name of fields) {
+        if (name !== "angle") setNumericField(field(name), logo.config[name]);
+      }
+      syncAngle(field("angle"), logo.config.angle);
       syncPosition(logo);
     }
+    syncAngle(field("text-angle"), text.angle);
     schedulePaint();
-    if (logo?.file === logoFile) return;
-    logoBitmap?.close();
-    logoBitmap = logoFile = undefined;
-    if (!logo) return;
-    const bitmap = await createImageBitmap(logo.file);
-    if (disposed || version !== generation) {
-      bitmap.close();
-      return;
-    }
-    logoBitmap = bitmap;
-    logoFile = logo.file;
-    schedulePaint();
+    return syncBitmaps();
   }
 
   function addOption(logo) {
     logos.set(logo.id, logo);
     select.add(new Option(logo.name, logo.id));
+    logoCount.textContent = `(${logos.size})`;
   }
 
-  async function save(config) {
-    const logo = current();
+  async function save(config, logo = current()) {
     if (!logo || isBusy()) return;
     Object.assign(logo.config, config);
     void render().catch(report);
-    const record = logoSnapshot();
+    if (selection !== savedSelection) return;
+    const record = cloneLogo(logo);
+    logos.set(logo.id, record);
     const db = await database;
     await access(db, "readwrite", (store) => store.put(record));
+  }
+
+  function addLayer(id) {
+    const saved = logos.get(id);
+    if (!saved) return;
+    if (!selection.logos.has(id)) {
+      const logo = cloneLogo(saved);
+      const occupied = [...selection.logos.values()].map(({ config }) => `${config.x},${config.y}`);
+      if (occupied.includes(`${logo.config.x},${logo.config.y}`)) {
+        const next = ["0,100", "100,0", "0,0", "50,50", "50,0", "50,100", "0,50", "100,50"]
+          .find((value) => !occupied.includes(value));
+        if (next) [logo.config.x, logo.config.y] = next.split(",").map(Number);
+      }
+      selection.logos.set(id, logo);
+    }
+    selection.activeId = id;
+  }
+
+  function removeLayer(id, from = selection) {
+    const removed = from.logos.delete(id);
+    if (removed && from.activeId === id) from.activeId = [...from.logos.keys()].at(-1) ?? "";
+    return removed;
   }
 
   database.then(async (db) => {
@@ -258,46 +367,128 @@ export function mountBrandLibrary($, isBusy) {
     for (const logo of records) if (!logos.has(logo.id)) addOption(logo);
   }).catch(report);
 
-  $("brand-files").addEventListener("change", async (event) => {
-    const files = Array.from(event.target.files);
-    event.target.value = "";
+  async function importLogo(file, targetSelection) {
+    const image = await prepareImage(file, { logo: true });
+    const logo = { id: newLogoId(), name: file.name, file: image, config: { ...defaults } };
+    const db = await database;
+    if (disposed) return false;
+    await access(db, "readwrite", (store) => store.add(logo));
+    if (disposed) return false;
+    addOption(logo);
+    if (selection === targetSelection) addLayer(logo.id);
+    return true;
+  }
+
+  async function importLogoFiles(files, targetSelection) {
+    if (disposed) return;
+    status.textContent = `Đang lưu ${files.length} logo…`;
     let added = 0;
     const errors = [];
     for (const file of files) {
       if (disposed) return;
       try {
-        if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("Định dạng không được hỗ trợ.");
-        const bitmap = await createImageBitmap(file);
-        bitmap.close();
-        const logo = { id: crypto.randomUUID(), name: file.name, file, config: { ...defaults } };
-        const db = await database;
-        await access(db, "readwrite", (store) => store.add(logo));
-        if (disposed) return;
-        addOption(logo);
-        select.value = logo.id;
-        added++;
+        if (await importLogo(file, targetSelection)) added++;
       } catch (error) {
         errors.push(`${file.name}: ${error.message}`);
       }
     }
+    if (disposed) return;
     status.textContent = [`Đã lưu ${added}/${files.length} logo.`, ...errors].join(" ");
     void render().catch(report);
+  }
+
+  function queueLogoFiles(files) {
+    if (!files.length || isBusy()) return;
+    const batch = Array.from(files);
+    const targetSelection = selection;
+    uploadQueue = uploadQueue.then(() => importLogoFiles(batch, targetSelection)).catch(report);
+  }
+
+  $("brand-files").addEventListener("change", (event) => {
+    queueLogoFiles(event.target.files);
+    event.target.value = "";
   });
 
-  select.addEventListener("change", () => void render().catch(report));
+  logoCard.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    const ready = !isBusy();
+    event.dataTransfer.dropEffect = ready ? "copy" : "none";
+    logoCard.classList.toggle("is-logo-drop-target", ready);
+  });
+  logoCard.addEventListener("dragleave", (event) => {
+    if (!logoCard.contains(event.relatedTarget)) logoCard.classList.remove("is-logo-drop-target");
+  });
+  logoCard.addEventListener("drop", (event) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    logoCard.classList.remove("is-logo-drop-target");
+    queueLogoFiles(event.dataTransfer.files);
+  });
+
+  const logoURL = $("brand-url");
+  const logoURLSubmit = $("brand-url-submit");
+  $("brand-url-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (isBusy() || loadingFromURL) return;
+    const value = logoURL.value.trim();
+    const targetSelection = selection;
+    loadingFromURL = true;
+    logoURLSubmit.disabled = true;
+    status.textContent = "Đang tải logo từ link…";
+    try {
+      const url = new URL(value);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) {
+        throw new Error("Dán link ảnh HTTP hoặc HTTPS công khai.");
+      }
+      const image = await downloadImage(url.href);
+      const name = url.pathname.split("/").at(-1) || `Logo từ ${url.hostname}`;
+      if (!await importLogo(new File([image], name, { type: image.type }), targetSelection)) return;
+      if (logoURL.value.trim() === value) logoURL.value = "";
+      await render();
+      if (!disposed) status.textContent = `Đã lưu logo ${name}.`;
+    } catch (error) {
+      report(error);
+    } finally {
+      loadingFromURL = false;
+      logoURLSubmit.disabled = isBusy();
+    }
+  });
+
+  select.addEventListener("change", () => {
+    addLayer(select.value);
+    select.value = "";
+    void render().catch(report);
+  });
+  activeSelect.addEventListener("change", () => {
+    selection.activeId = activeSelect.value;
+    void render().catch(report);
+  });
+  $("brand-layer-remove").addEventListener("click", () => clearResultLogo(selection.activeId));
   $("brand-delete").addEventListener("click", async () => {
     const logo = current();
-    if (!logo || !window.confirm(`Xóa logo “${logo.name}” khỏi thư viện?`)) return;
+    if (!logo || !logos.has(logo.id) || !window.confirm(`Xóa logo “${logo.name}” khỏi thư viện?`)) return;
     try {
       const db = await database;
       await access(db, "readwrite", (store) => store.delete(logo.id));
       logos.delete(logo.id);
+      logoCount.textContent = `(${logos.size})`;
+      removeLayer(logo.id);
+      removeLayer(logo.id, savedSelection);
       Array.from(select.options).find((option) => option.value === logo.id)?.remove();
       await render();
     } catch (error) { report(error); }
   });
 
   for (const name of fields) {
+    if (field(name).type === "range") {
+      field(name).addEventListener("input", (event) => {
+        const logo = current();
+        if (!logo || isBusy()) return;
+        logo.config[name] = Number(event.target.value);
+        schedulePaint();
+      });
+    }
     field(name).addEventListener("change", () => {
       void save({ [name]: Number(field(name).value) }).catch(report);
     });
@@ -308,23 +499,142 @@ export function mountBrandLibrary($, isBusy) {
     bold: $("brand-text-bold"), outline: $("brand-text-outline"),
     ...Object.fromEntries(fields.map((name) => [name, $("brand-text-" + name)])),
   };
-  function saveText() {
+
+  function syncTextInputs() {
+    for (const [name, input] of Object.entries(textInputs)) {
+      if (input.type === "checkbox") input.checked = text[name];
+      else if (name === "angle") syncAngle(input, text.angle);
+      else if (numbers.has(input)) setNumericField(input, text[name]);
+      else input.value = text[name];
+    }
+  }
+
+  function editResultBrand(brand, activeId) {
+    const currentLogos = brand?.logos ?? [];
+    selection = {
+      logos: new Map(currentLogos.map((logo) => [logo.id, cloneLogo(logo)])),
+      activeId: currentLogos.some((logo) => logo.id === activeId) ? activeId : currentLogos.at(-1)?.id ?? "",
+    };
+    select.value = "";
+    text = { ...savedText, ...brand?.text, enabled: Boolean(brand?.text) };
+    syncTextInputs();
+    void render().catch(report);
+  }
+
+  function finishResultBrandEdit() {
+    if (selection === savedSelection) return;
+    selection = savedSelection;
+    select.value = "";
+    text = savedText;
+    syncTextInputs();
+    void render().catch(report);
+  }
+
+  function clearResultLogo(id) {
+    if (removeLayer(id)) void render().catch(report);
+  }
+
+  function selectLayer(config) {
+    if (config === text) {
+      selectTab("text");
+      return;
+    }
+    const logo = [...selection.logos.values()].find((layer) => layer.config === config);
+    if (!logo) return;
+    selectTab("logo");
+    if (selection.activeId === logo.id) return;
+    selection.activeId = logo.id;
+    void render().catch(report);
+  }
+
+  function removeSelectedLayer(config) {
+    if (config === text) {
+      text.enabled = false;
+      syncTextInputs();
+    } else {
+      const logo = [...selection.logos.values()].find((layer) => layer.config === config);
+      if (!logo || !removeLayer(logo.id)) return false;
+    }
+    void render().catch(report);
+    return true;
+  }
+
+  function duplicateSelectedLogo(target, config) {
+    if (selection === savedSelection) return;
+    const logo = [...selection.logos.values()].find((layer) => layer.config === target);
+    if (!logo) return;
+    const copy = copyLogoLayer(logo, config);
+    selection.logos.set(copy.id, copy);
+    selection.activeId = copy.id;
+    void render().catch(report);
+    return copy.config;
+  }
+
+  function replaceResultLogoFile(id, file) {
+    const logo = selection.logos.get(id);
+    if (!logo || selection === savedSelection) return;
+    logo.file = file;
+    void render().catch(report);
+  }
+
+  function persistTextDefaults() {
     try {
-      localStorage.setItem(textStorage, JSON.stringify(text));
+      localStorage.setItem(textStorage, JSON.stringify(savedText));
     } catch {
       report(new Error("Không thể lưu cấu hình chữ trên trình duyệt này."));
     }
   }
+
+  function saveText() {
+    if (selection === savedSelection) persistTextDefaults();
+  }
+
+  function updateTransform(target, config) {
+    if (target === text) {
+      Object.assign(text, config);
+      for (const name of ["x", "y", "size"]) setNumericField(field("text-" + name), text[name]);
+      saveText();
+      void render().catch(report);
+    } else {
+      const logo = [...selection.logos.values()].find((layer) => layer.config === target);
+      if (logo) void save(config, logo).catch(report);
+    }
+  }
   for (const [name, input] of Object.entries(textInputs)) {
-    if (input.type === "checkbox") input.checked = text[name];
-    else input.value = text[name];
     input.addEventListener("input", () => {
       text[name] = input.type === "checkbox" ? input.checked
         : fields.includes(name) ? Number(input.value) : input.value;
-      saveText();
+      if (name === "enabled") {
+        // The switch also controls new images. Other result edits stay with that image.
+        savedText.enabled = text.enabled;
+        persistTextDefaults();
+      } else {
+        saveText();
+      }
       void render().catch(report);
     });
   }
+  for (const [input, number] of numbers) {
+    input.addEventListener("input", () => syncNumber(input));
+    number.addEventListener("change", () => {
+      if (!Number.isFinite(number.valueAsNumber) || isBusy()) {
+        syncNumber(input);
+        return;
+      }
+      const value = Math.round(Math.max(Number(number.min), Math.min(Number(number.max), number.valueAsNumber)));
+      if (input.type === "select-one") syncAngle(input, value);
+      else setNumericField(input, value);
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("change"));
+    });
+    number.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        number.blur();
+      }
+    });
+  }
+  syncTextInputs();
   void render().catch(report);
   position.addEventListener("change", () => {
     if (!position.value) return;
@@ -344,6 +654,7 @@ export function mountBrandLibrary($, isBusy) {
     const point = pointerPosition(event);
     const layer = hitBrandLayer(preview, layers(), point);
     if (!layer) return;
+    selectLayer(layer.config);
     drag = {
       ...layer, start: point, pointerId: event.pointerId,
       x: layer.config.x, y: layer.config.y,
@@ -372,8 +683,7 @@ export function mountBrandLibrary($, isBusy) {
     schedulePaint();
     if (canceled) return;
     if (logo) {
-      const record = { ...logo, config: { ...config } };
-      void database.then((db) => access(db, "readwrite", (store) => store.put(record))).catch(report);
+      void save(config, logo).catch(report);
     } else {
       saveText();
     }
@@ -384,10 +694,22 @@ export function mountBrandLibrary($, isBusy) {
 
   return {
     snapshot,
+    layers,
+    updateTransform,
+    editResultBrand,
+    finishResultBrandEdit,
+    clearResultLogo,
+    selectLayer,
+    selectTab,
+    removeSelectedLayer,
+    duplicateSelectedLogo,
+    replaceResultLogoFile,
+    activeLogoId: () => selection.activeId,
     dispose() {
       disposed = true;
       cancelAnimationFrame(frame);
-      logoBitmap?.close();
+      for (const { bitmap } of bitmapCache.values()) bitmap?.close();
+      bitmapCache.clear();
       void database.then((db) => db.close()).catch(() => {});
     },
   };

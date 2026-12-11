@@ -1,5 +1,6 @@
 import { base64, processImage } from './api.js';
 import { applyBrand } from './brand.js';
+import { prepareImage } from './image-source.js';
 
 export function mountLocalBatch($, { getEngine, getBrand, isBusy, setBusy }) {
   const stopButton = $("stop");
@@ -43,10 +44,12 @@ export function mountLocalBatch($, { getEngine, getBrand, isBusy, setBusy }) {
         status.textContent = `Đang xử lý ${++processed}/${files.length} · ${file.name}`;
         const item = document.createElement("li");
         try {
-          const output = brandOnly ? { image: file } : await processImage(file, { engine: getEngine(), template });
+          const imageSource = await prepareImage(file);
+          const output = brandOnly ? { image: imageSource }
+            : await processImage(imageSource, { engine: getEngine(), template });
           item.textContent = output.message ? `${file.name} · ${output.message}` : file.name;
           if (output.image || brand) {
-            const image = await applyBrand(output.image ?? file, brand, "image/webp");
+            const image = await applyBrand(output.image ?? imageSource, brand, "image/webp");
             if (brand) item.textContent += " Đã gắn dấu thương hiệu.";
             const link = document.createElement("a");
             link.className = "button";

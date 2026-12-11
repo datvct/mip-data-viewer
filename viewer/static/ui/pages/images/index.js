@@ -10,11 +10,14 @@ export function mountImages(host) {
   const root = host.querySelector(".mip-image-tools");
   const $ = (id) => root.querySelector("#" + id);
   const panels = root.querySelectorAll("[data-panel]");
+  const brandPanel = $("brand-panel");
+  const resultBrandSettings = $("result-logo-body");
+  const batchPanel = $("batch");
   const engine = $("engine");
   const backgroundEngine = $("background-engine");
   let busy = false;
   let disposed = false;
-  const brands = mountBrandLibrary($, () => busy);
+  const brands = mountBrandLibrary($, () => busy, () => editor.updateBrandPreview());
 
   const controls = {
     getEngine: () => engine.value,
@@ -22,6 +25,17 @@ export function mountImages(host) {
     isDisposed: () => disposed,
     setBusy,
     getBrand: brands.snapshot,
+    getBrandLayers: brands.layers,
+    updateBrandTransform: brands.updateTransform,
+    editResultBrand: brands.editResultBrand,
+    finishResultBrandEdit: brands.finishResultBrandEdit,
+    clearResultLogo: brands.clearResultLogo,
+    selectBrandLayer: brands.selectLayer,
+    selectBrandTab: brands.selectTab,
+    removeBrandLayer: brands.removeSelectedLayer,
+    duplicateBrandLogo: brands.duplicateSelectedLogo,
+    replaceResultLogoFile: brands.replaceResultLogoFile,
+    activeBrandLogoId: brands.activeLogoId,
   };
   const editor = mountImageEditor($, controls);
   const batch = mountLocalBatch($, controls);
@@ -52,17 +66,23 @@ export function mountImages(host) {
     editor.updateOperationControls();
   }
 
-  panels.forEach((button) => button.addEventListener("click", () => {
+  panels.forEach((button) => button.addEventListener("click", async () => {
+    if (button.dataset.panel !== "single") {
+      const closing = editor.closeBrandSettings();
+      if (closing !== true && !await closing) return;
+      editor.stopBrush();
+    }
     for (const tab of panels) {
       const active = tab === button;
       tab.setAttribute("aria-pressed", String(active));
       $(tab.dataset.panel).hidden = !active;
     }
-    if (button.dataset.panel !== "single") {
-      editor.stopBrush();
-      editor.stopBrandEditor();
+    if (button.dataset.panel === "batch" && brandPanel.parentElement !== batchPanel) {
+      brandPanel.open = false;
+      batchPanel.prepend(brandPanel);
+    } else if (button.dataset.panel === "single" && brandPanel.parentElement !== resultBrandSettings) {
+      resultBrandSettings.prepend(brandPanel);
     }
-    $("brand-panel").hidden = button.dataset.panel === "products";
     editor.updateOperationControls();
     if (button.dataset.panel === "products") void products.loadProductSites();
   }));
@@ -73,9 +93,9 @@ export function mountImages(host) {
 
   return () => {
     disposed = true;
+    editor.dispose();
     brands.dispose();
     products.dispose();
     batch.dispose();
-    editor.dispose();
   };
 }

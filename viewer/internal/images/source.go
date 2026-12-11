@@ -5,7 +5,9 @@ import (
 	"compress/zlib"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net"
@@ -178,6 +180,14 @@ func (service *Service) readStoredProductImage(ctx context.Context, source strin
 }
 
 func downloadPublicImage(ctx context.Context, value string) ([]byte, string, error) {
+	return downloadPublicImageAs(ctx, value, "image/webp,image/png,image/jpeg,*/*;q=0.8", sniffProductImage)
+}
+
+func downloadPublicSourceImage(ctx context.Context, value string) ([]byte, string, error) {
+	return downloadPublicImageAs(ctx, value, "image/svg+xml,image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/x-icon,*/*;q=0.8", sniffSourceImage)
+}
+
+func downloadPublicImageAs(ctx context.Context, value, accept string, sniff func([]byte) (string, error)) ([]byte, string, error) {
 	current, err := url.Parse(strings.TrimSpace(value))
 	if err != nil {
 		return nil, "", errors.New("Nhập link ảnh HTTP hoặc HTTPS công khai.")
@@ -204,7 +214,7 @@ func downloadPublicImage(ctx context.Context, value string) ([]byte, string, err
 		// Many product CDNs reject server-side requests without normal browser
 		// headers. Use the image host as Referer; never forward the viewer's
 		// cookies or credentials to a third-party site.
-		req.Header.Set("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.8")
+		req.Header.Set("Accept", accept)
 		req.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,en;q=0.8")
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 		req.Header.Set("Referer", current.Scheme+"://"+current.Host+"/")
@@ -246,13 +256,69 @@ func downloadPublicImage(ctx context.Context, value string) ([]byte, string, err
 		if readErr != nil || len(body) > imageMaxBytes {
 			return nil, "", errors.New("Ảnh tải từ link vượt quá 10 MB hoặc bị lỗi.")
 		}
-		mime, err := sniffProductImage(body)
+		mime, err := sniff(body)
 		if err != nil {
 			return nil, "", err
 		}
 		return body, mime, nil
 	}
 	return nil, "", errors.New("Link ảnh chuyển hướng quá nhiều lần.")
+}
+
+func sniffSourceImage(body []byte) (string, error) {
+	if mime, err := sniffProductImage(body); err == nil {
+		return mime, nil
+	}
+	switch mime := http.DetectContentType(body); mime {
+	case "image/gif", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon":
+		return mime, nil
+	}
+	if isAVIF(body) {
+		return "image/avif", nil
+	}
+	if isSVG(body) {
+		return "image/svg+xml", nil
+	}
+	return "", errors.New("Dán link trực tiếp đến ảnh SVG, PNG, JPG, WebP, GIF, BMP, AVIF hoặc ICO.")
+}
+
+func isAVIF(body []byte) bool {
+	if len(body) < 16 || string(body[4:8]) != "ftyp" {
+		return false
+	}
+	size := int(binary.BigEndian.Uint32(body[:4]))
+	if size < 16 || size > len(body) {
+		return false
+	}
+	brand := func(value []byte) bool { return string(value) == "avif" || string(value) == "avis" }
+	if brand(body[8:12]) {
+		return true
+	}
+	for offset := 16; offset+4 <= size; offset += 4 {
+		if brand(body[offset : offset+4]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSVG(body []byte) bool {
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			return token.Name.Local == "svg" && token.Name.Space == "http://www.w3.org/2000/svg"
+		case xml.CharData:
+			if len(bytes.TrimSpace(token)) > 0 {
+				return false
+			}
+		}
+	}
 }
 
 func sniffProductImage(body []byte) (string, error) {

@@ -1,10 +1,30 @@
 import { base64, downloadImage, processBackground, processImage } from './api.js';
+import { prepareImage } from './image-source.js';
 import { applyBrand } from './brand.js';
 import { eraseBackgroundStroke } from './background-brush.js';
-import { combineCrop, cropImage, mountCropSelection } from './crop.js';
-import { openResultBrandEditor } from './result-brand.js';
+import { combineCrop, cropImage, mountCropSelection, mountResultCrop } from './crop.js';
+import { attachBrandControls, createResultBrandCanvas, openResultBrandEditor } from './result-brand.js';
 
-export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
+function sameSettings(left, right) {
+  if (!left || !right) return left === right;
+  return Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(([key, value]) => right[key] === value);
+}
+
+function sameBrand(left, right) {
+  const leftLogos = left?.logos ?? [];
+  const rightLogos = right?.logos ?? [];
+  return leftLogos.length === rightLogos.length &&
+    leftLogos.every((logo, index) => logo.id === rightLogos[index].id && logo.file === rightLogos[index].file &&
+      sameSettings(logo.config, rightLogos[index].config)) &&
+    sameSettings(left?.text, right?.text);
+}
+
+export function mountImageEditor($, {
+  getEngine, getBrand, getBrandLayers, updateBrandTransform, editResultBrand, finishResultBrandEdit,
+  clearResultLogo, selectBrandLayer, selectBrandTab, removeBrandLayer, duplicateBrandLogo, replaceResultLogoFile,
+  activeBrandLogoId, isBusy, isDisposed, setBusy,
+}) {
   const engineControl = $("watermark-engine-control");
   const operation = $("image-operation");
   const backgroundEngine = $("background-engine");
@@ -23,17 +43,31 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   const brushSize = $("background-brush-size");
   const review = $("review-regions");
   const reviewToggle = $("review-toggle");
-  const crop = mountCropSelection($);
+  const dimensions = $("result-dimensions");
+  let resultSize;
+  const crop = mountResultCrop($, () => resultSize);
   const keep = mountCropSelection($, "keep");
   const brandToggle = $("result-brand-toggle");
   const brandCanvas = $("result-brand-canvas");
+  const brandCopyButton = $("result-brand-copy");
+  const clearLogoBackgroundButton = $("result-brand-clear-background");
+  const resultFrame = $("result-frame");
+  const logoSettingsToggle = $("result-logo-settings-toggle");
+  const logoSettings = $("result-logo-settings");
+  const logoSettingsClose = $("result-logo-close");
+  const applyLogo = $("result-logo-apply");
+  const removeLogo = $("result-logo-remove");
 
   let original;
   let result;
   let fullResult;
   let baseResult;
   let resultBrand;
+  let resultLogoId = "";
+  let pendingResultUpdate;
+  let waitingForDownload = false;
   let closeBrandEditor;
+  let liveBrandPreview;
   let brandGeneration = 0;
   let cropRegion;
   let watermarkResult;
@@ -61,10 +95,11 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     reviewToggle.hidden = !watermarkOperation || !reviewRegions.length;
   }
 
-  function showImage(target, placeholder, image) {
-    if (target.src.startsWith("blob:")) URL.revokeObjectURL(target.src);
-    target.removeAttribute("src");
-    if (image) target.src = URL.createObjectURL(image);
+  function showImage(target, placeholder, image, readyURL) {
+    const previous = target.src;
+    if (image) target.src = readyURL ?? URL.createObjectURL(image);
+    else target.removeAttribute("src");
+    if (previous.startsWith("blob:")) URL.revokeObjectURL(previous);
     target.hidden = !image;
     placeholder.hidden = Boolean(image);
   }
@@ -110,11 +145,23 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   }
 
   async function publishResult(image, region) {
-    const output = await cropImage(image, region);
+    const { image: output, region: alignedRegion } = await cropImage(image, region);
+    const url = URL.createObjectURL(output);
+    const nextImage = new Image();
+    nextImage.src = url;
+    try {
+      await nextImage.decode();
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
     fullResult = image;
     result = output;
-    cropRegion = region;
-    showImage(resultImage, $("result-placeholder"), result);
+    cropRegion = alignedRegion;
+    resultSize = { width: nextImage.naturalWidth, height: nextImage.naturalHeight };
+    dimensions.textContent = `${resultSize.width} × ${resultSize.height} px`;
+    dimensions.hidden = false;
+    showImage(resultImage, $("result-placeholder"), result, url);
     downloadLink.href = resultImage.src;
     downloadLink.download = singleFilename(original.name);
     downloadLink.hidden = false;
@@ -126,6 +173,9 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     crop.setActive(false);
     fullResult = cropRegion = undefined;
     baseResult = resultBrand = undefined;
+    resultLogoId = "";
+    resultSize = undefined;
+    dimensions.hidden = true;
     $("crop-reset").hidden = true;
   }
 
@@ -144,14 +194,27 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   async function runSingle(source, mask) {
     if (isBusy()) return;
     const brand = mask ? resultBrand : getBrand();
+    const selectedLogo = mask ? resultLogoId : activeBrandLogoId();
     if (operation.value === "brand" && !brand) {
-      $("brand-panel").open = true;
+      showLogoSettings();
+      $("brand-tab-logo").click();
       $("brand-logo").focus();
       singleStatus.textContent = "Chọn logo hoặc nhập chữ để gắn vào ảnh.";
       return;
     }
     setBusy(true);
     try {
+      if (typeof source === "string") {
+        singleStatus.textContent = "Đang tải ảnh từ link…";
+        const image = await downloadImage(source);
+        const name = new URL(source).pathname.split("/").pop() || "anh";
+        source = new File([image], name, { type: image.type });
+      }
+      if (source !== original) {
+        singleStatus.textContent = "Đang đọc ảnh…";
+        const image = await prepareImage(source);
+        if (image !== source) source = new File([image], source.name, { type: image.type });
+      }
       stopBrandEditor();
       keep.setActive(false);
       if (!mask) {
@@ -166,12 +229,6 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         showImage(resultImage, $("result-placeholder"));
         $("result-frame").classList.remove("is-transparent");
         paintRegions([]);
-      }
-      if (typeof source === "string") {
-        singleStatus.textContent = "Đang tải ảnh từ link…";
-        const image = await downloadImage(source);
-        const name = new URL(source).pathname.split("/").pop() || "anh";
-        source = new File([image], name, { type: image.type });
       }
       original = source;
       if (!mask) showImage(originalImage, $("original-placeholder"), original);
@@ -224,6 +281,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
         await publishResult(image, cropRegion);
         baseResult = base;
         resultBrand = brand;
+        resultLogoId = selectedLogo;
       }
     } catch (error) {
       singleStatus.textContent = error.message;
@@ -290,7 +348,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
   }
 
   brushToggle.addEventListener("click", async () => {
-    stopBrandEditor();
+    if (!await closeBrandSettings()) return;
     keep.setActive(false);
     const wasActive = brushMode === "watermark";
     stopBrush();
@@ -305,7 +363,7 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   });
   backgroundBrush.addEventListener("click", async () => {
-    stopBrandEditor();
+    if (!await closeBrandSettings()) return;
     keep.setActive(false);
     const wasActive = brushMode === "background";
     stopBrush();
@@ -390,70 +448,285 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   }));
 
-  $("crop-start").addEventListener("click", () => {
-    if (!fullResult || isBusy()) return;
-    stopBrandEditor();
+  $("crop-start").addEventListener("click", async () => {
+    if (!fullResult || !await closeBrandSettings()) return;
     keep.setActive(false);
     stopBrush();
     crop.setActive(true);
-    singleStatus.textContent = "Kéo trên ảnh kết quả để chọn vùng muốn giữ.";
+    $("crop-ratio").focus({ preventScroll: true });
+    singleStatus.textContent = "Kéo để chọn vùng cắt. Kéo bên trong khung để di chuyển.";
   });
   $("crop-cancel").addEventListener("click", () => {
     crop.setActive(false);
     singleStatus.textContent = "Đã hủy chọn vùng cắt.";
   });
-  async function updateCrop(region) {
-    if (!fullResult || isBusy()) return;
-    stopBrandEditor();
+  function selectedCropRegion() {
+    return crop.selection && combineCrop(cropRegion, crop.selection);
+  }
+
+  function updateCrop(region) {
+    if (!fullResult || isBusy()) return false;
+    return trackResultUpdate(renderCrop(region));
+  }
+
+  async function renderCrop(region) {
+    if (!await closeBrandSettings() || isDisposed()) return false;
     stopBrush();
     crop.setActive(false);
     setBusy(true);
     try {
       await publishResult(fullResult, region);
       singleStatus.textContent = region ? "Đã cắt ảnh. Bạn có thể tải ảnh hoặc bỏ cắt." : "Đã khôi phục khung ảnh đầy đủ.";
+      return true;
     } catch (error) {
       singleStatus.textContent = error.message;
+      return false;
     } finally {
       setBusy(false);
     }
   }
   $("crop-apply").addEventListener("click", () => {
-    if (crop.selection) void updateCrop(combineCrop(cropRegion, crop.selection));
+    const region = selectedCropRegion();
+    if (region) void updateCrop(region);
   });
   $("crop-reset").addEventListener("click", () => void updateCrop(undefined));
 
   function stopBrandEditor() {
+    if (!logoSettings.hidden && baseResult) resultLogoId = activeBrandLogoId();
+    logoSettings.hidden = true;
+    logoSettingsToggle.setAttribute("aria-expanded", "false");
     brandGeneration++;
     closeBrandEditor?.();
     closeBrandEditor = undefined;
+    liveBrandPreview?.close();
+    liveBrandPreview = undefined;
+    finishResultBrandEdit();
     brandCanvas.hidden = true;
     brandToggle.setAttribute("aria-pressed", "false");
-    brandToggle.textContent = "Di chuyển logo / chữ";
-    $("result-frame").classList.remove("is-brand-editing");
+    brandToggle.textContent = "Kéo / xoay";
+    resultFrame.classList.remove("is-brand-editing");
+    updateRemoveLogoButton();
   }
 
-  async function commitBrand(brand) {
+  function closeBrandSettings() {
+    if (isBusy()) return false;
+    const draft = changedBrand();
+    if (draft) {
+      return commitBrand(draft.brand).then((saved) => {
+        if (saved) stopBrandEditor();
+        return saved;
+      });
+    }
+    stopBrandEditor();
+    return true;
+  }
+
+  function changedBrand() {
+    if (logoSettings.hidden || !fullResult || !baseResult) return;
+    const brand = getBrand();
+    if (!sameBrand(brand, resultBrand)) return { brand };
+  }
+
+  function trackResultUpdate(task) {
+    pendingResultUpdate = task;
+    void task.then(() => {
+      if (pendingResultUpdate === task) pendingResultUpdate = undefined;
+    });
+    return task;
+  }
+
+  function commitBrand(brand, message = "Đã cập nhật dấu thương hiệu trên ảnh tải xuống.") {
+    return trackResultUpdate(renderBrand(brand, message));
+  }
+
+  function clearLogoBackground(brand, id, onUpdated) {
+    const logo = brand?.logos?.find((layer) => layer.id === id);
+    if (!logo || isBusy()) return;
+    return trackResultUpdate(removeLogoBackground(brand, logo, onUpdated));
+  }
+
+  async function removeLogoBackground(brand, logo, onUpdated) {
     setBusy(true);
+    singleStatus.textContent = "Đang tách nền logo…";
     try {
-      const output = await applyBrand(baseResult, brand, fullResult.type);
-      await publishResult(output, cropRegion);
-      resultBrand = brand;
-      if (backgroundResult) backgroundResult = { ...backgroundResult, brand };
-      singleStatus.textContent = "Đã cập nhật vị trí trên ảnh tải xuống.";
+      const file = await processBackground(logo.file, "transparent", backgroundEngine.value);
+      if (isDisposed()) return false;
+      const logos = brand.logos.map((layer) => layer === logo ? { ...layer, file } : layer);
+      await publishBrandedResult({ ...brand, logos });
+      if (!isDisposed()) await onUpdated(file);
+      singleStatus.textContent = "Đã xóa nền của logo trên ảnh kết quả.";
+      return true;
     } catch (error) {
-      stopBrandEditor();
       singleStatus.textContent = error.message;
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  brandToggle.addEventListener("click", async () => {
-    if (isBusy() || !baseResult || !resultBrand) return;
-    if (closeBrandEditor) {
-      stopBrandEditor();
+  async function publishBrandedResult(brand) {
+    const output = await applyBrand(baseResult, brand ?? {}, fullResult.type);
+    await publishResult(output, cropRegion);
+    resultBrand = brand;
+    if (backgroundResult) backgroundResult = { ...backgroundResult, brand };
+  }
+
+  async function renderBrand(brand, message) {
+    setBusy(true);
+    try {
+      await publishBrandedResult(brand);
+      singleStatus.textContent = message;
+      return true;
+    } catch (error) {
+      if (logoSettings.hidden) stopBrandEditor();
+      singleStatus.textContent = error.message;
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  downloadLink.addEventListener("click", async (event) => {
+    const pending = pendingResultUpdate;
+    if (!pending && !isBusy() && !waitingForDownload && !crop.active && !changedBrand()) return;
+    event.preventDefault();
+    if (waitingForDownload || (isBusy() && !pending)) return;
+    waitingForDownload = true;
+    downloadLink.setAttribute("aria-busy", "true");
+    try {
+      if (pending && !await pending) return;
+      if (isDisposed() || isBusy()) return;
+      if (crop.active) {
+        const region = selectedCropRegion();
+        if (!region) {
+          singleStatus.textContent = "Chọn vùng cắt trước khi tải ảnh.";
+          return;
+        }
+        if (!await updateCrop(region)) return;
+      }
+      const draft = changedBrand();
+      if (draft && !await commitBrand(draft.brand)) return;
+      if (isDisposed() || downloadLink.hidden || !downloadLink.hasAttribute("href")) return;
+      const link = document.createElement("a");
+      link.href = downloadLink.href;
+      link.download = downloadLink.download;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } finally {
+      waitingForDownload = false;
+      downloadLink.removeAttribute("aria-busy");
+    }
+  });
+
+  function showLogoSettings() {
+    $("brand-panel").open = true;
+    logoSettings.hidden = false;
+    logoSettingsToggle.setAttribute("aria-expanded", "true");
+    if (baseResult) {
+      editResultBrand(resultBrand, resultLogoId);
+      void startBrandPreview();
+    }
+  }
+
+  async function startBrandPreview() {
+    const version = brandGeneration;
+    try {
+      const view = await createResultBrandCanvas(brandCanvas, baseResult, cropRegion);
+      if (version !== brandGeneration) {
+        view.close();
+        return;
+      }
+      brandCanvas.hidden = false;
+      liveBrandPreview = attachBrandControls(brandCanvas, view, {
+        getLayers: getBrandLayers, isBusy, onChange: updateBrandTransform, onSelect: selectBrandLayer,
+        copyButton: brandCopyButton,
+        clearBackgroundButton: clearLogoBackgroundButton,
+        onClearBackground({ logo }) {
+          return clearLogoBackground(getBrand(), logo.id, (file) => replaceResultLogoFile(logo.id, file));
+        },
+        onDuplicate(target, config) {
+          const copy = duplicateBrandLogo(target, config);
+          if (copy) void commitBrand(getBrand(), "Đã nhân đôi logo trên ảnh kết quả.");
+          return copy;
+        },
+        onRemove(config) {
+          if (removeBrandLayer(config)) void commitBrand(getBrand(), "Đã bỏ lớp đã chọn khỏi ảnh kết quả.");
+        },
+      });
+      resultFrame.classList.add("is-brand-editing");
+    } catch (error) {
+      if (version === brandGeneration) $("brand-status").textContent = error.message;
+    }
+  }
+
+  function updateBrandPreview() {
+    liveBrandPreview?.refresh();
+    updateRemoveLogoButton();
+  }
+
+  function updateRemoveLogoButton() {
+    const hasLogo = logoSettings.hidden ? resultBrand?.logos?.length : activeBrandLogoId();
+    removeLogo.hidden = !baseResult || !fullResult || !hasLogo;
+  }
+
+  logoSettingsToggle.addEventListener("click", () => {
+    if (!logoSettings.hidden) {
+      void closeBrandSettings();
       return;
     }
+    if (isBusy()) return;
+    stopBrandEditor();
+    stopBrush();
+    keep.setActive(false);
+    crop.setActive(false);
+    updateButtons();
+    showLogoSettings();
+    logoSettingsClose.focus({ preventScroll: true });
+    logoSettingsClose.closest("header").scrollIntoView({ block: "nearest" });
+  });
+  logoSettingsClose.addEventListener("click", async () => {
+    if (await closeBrandSettings()) logoSettingsToggle.focus({ preventScroll: true });
+  });
+  logoSettings.closest(".comparison").addEventListener("keydown", async (event) => {
+    if (event.key !== "Escape" || (logoSettings.hidden && !closeBrandEditor)) return;
+    event.stopPropagation();
+    const focus = logoSettings.hidden ? brandToggle : logoSettingsToggle;
+    if (await closeBrandSettings()) focus.focus({ preventScroll: true });
+  });
+  applyLogo.addEventListener("click", () => {
+    if (isBusy() || !baseResult || !fullResult) return;
+    const brand = getBrand();
+    if (!brand && !resultBrand) {
+      $("brand-status").textContent = "Chọn logo hoặc nhập chữ để gắn vào ảnh.";
+      $("brand-tab-logo").click();
+      $("brand-logo").focus();
+      return;
+    }
+    void commitBrand(brand, "Đã cập nhật dấu thương hiệu trên ảnh kết quả và ảnh tải xuống.");
+  });
+
+  removeLogo.addEventListener("click", async () => {
+    if (isBusy() || !baseResult || !fullResult) return;
+    const brand = logoSettings.hidden ? resultBrand : getBrand();
+    if (!brand?.logos?.length) return;
+    const active = logoSettings.hidden ? resultLogoId : activeBrandLogoId();
+    const logo = brand.logos.find((layer) => layer.id === active) ?? brand.logos.at(-1);
+    stopBrush();
+    crop.setActive(false);
+    keep.setActive(false);
+    if (logoSettings.hidden) stopBrandEditor();
+    else clearResultLogo(logo.id);
+    const logos = brand.logos.filter((layer) => layer.id !== logo.id);
+    const withoutLogo = logos.length || brand.text ? { logos, text: brand.text } : undefined;
+    if (await commitBrand(withoutLogo, "Đã bỏ logo khỏi ảnh kết quả và ảnh tải xuống.")) {
+      logoSettingsToggle.focus({ preventScroll: true });
+    }
+  });
+
+  async function startBrandEditor(hit) {
+    if (!baseResult || !await closeBrandSettings() || !resultBrand) return;
     stopBrush();
     keep.setActive(false);
     crop.setActive(false);
@@ -461,8 +734,20 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     const draft = structuredClone(resultBrand);
     try {
       const close = await openResultBrandEditor(brandCanvas, baseResult, draft, cropRegion, {
-        isBusy, onChange: (brand) => void commitBrand(structuredClone(brand)),
+        hit, isBusy, copyButton: brandCopyButton, clearBackgroundButton: clearLogoBackgroundButton,
+        onClearBackground: clearLogoBackground,
+        onChange: (brand) => void commitBrand(structuredClone(brand)),
+        onSelect: (kind, id) => {
+          if (version !== brandGeneration) return;
+          selectBrandTab(kind);
+          if (id) resultLogoId = id;
+        },
+        async onRemove(brand) {
+          const saved = await commitBrand(structuredClone(brand), "Đã bỏ lớp đã chọn khỏi ảnh kết quả.");
+          if (saved && !brand && version === brandGeneration) stopBrandEditor();
+        },
       });
+      if (!close) return;
       if (version !== brandGeneration) {
         close();
         return;
@@ -470,19 +755,28 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
       closeBrandEditor = close;
       brandCanvas.hidden = false;
       brandToggle.setAttribute("aria-pressed", "true");
-      brandToggle.textContent = "Xong di chuyển";
-      $("result-frame").classList.add("is-brand-editing");
-      singleStatus.textContent = "Kéo logo hoặc chữ ngay trên ảnh kết quả.";
+      brandToggle.textContent = "Xong chỉnh";
+      resultFrame.classList.add("is-brand-editing");
+      if (hit) brandCanvas.focus({ preventScroll: true });
+      singleStatus.textContent = "Chọn lớp để kéo, đổi cỡ, xoay hoặc gỡ. Logo có thể nhân đôi.";
     } catch (error) {
       singleStatus.textContent = error.message;
     }
+  }
+
+  brandToggle.addEventListener("click", () => {
+    if (closeBrandEditor) stopBrandEditor();
+    else void startBrandEditor();
+  });
+  resultImage.addEventListener("click", (event) => {
+    if (!logoSettings.hidden || brushMode || !$("crop-overlay").hidden || !$("keep-overlay").hidden) return;
+    void startBrandEditor({ event, bounds: resultImage.getBoundingClientRect() });
   });
 
   $("keep-start").addEventListener("click", async () => {
-    if (!original || isBusy()) return;
+    if (!original || !await closeBrandSettings()) return;
     const source = original;
     stopBrush();
-    stopBrandEditor();
     crop.setActive(false);
     try { await originalImage.decode(); } catch { return; }
     if (original !== source || isBusy() || backgroundControl.hidden) return;
@@ -528,6 +822,8 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     $("keep-start").disabled = !original;
     $("keep-apply").disabled = !keep.selection;
     brandToggle.hidden = !resultBrand || !baseResult;
+    applyLogo.disabled = !baseResult || !fullResult;
+    updateRemoveLogoButton();
     brushApply.disabled = brush.hidden || brushApply.dataset.painted !== "true";
   }
 
@@ -538,5 +834,5 @@ export function mountImageEditor($, { getEngine, getBrand, isBusy, setBusy }) {
     }
   }
 
-  return { updateButtons, updateOperationControls, stopBrush, stopBrandEditor, dispose };
+  return { updateButtons, updateOperationControls, updateBrandPreview, stopBrush, closeBrandSettings, dispose };
 }

@@ -1,30 +1,71 @@
-export const imageToolsTemplate = `<div class="mip-image-tools">
-  <h1>Xử lý ảnh sản phẩm</h1>
-  <nav aria-label="Chế độ xử lý">
-    <button type="button" data-panel="single" aria-pressed="true">Một ảnh</button>
-    <button type="button" data-panel="batch" aria-pressed="false">Xử lý theo lô</button>
-    <button type="button" data-panel="products" aria-pressed="false">Theo website</button>
-    <a class="btn" id="image-catalog-link" href="#/?view=catalog">Theo dõi catalog</a>
-  </nav>
-  <label class="engine" id="watermark-engine-control">Công cụ xóa watermark
-    <select id="engine">
-      <option value="">Mặc định của dịch vụ</option>
-    </select>
-  </label>
-  <details id="brand-panel" class="brand-panel">
+import { imageAccept } from './image-source.js';
+
+function brandNumber(id, label, min, max, unit) {
+  return `<span class="brand-number">
+    <input id="${id}-number" type="number" min="${min}" max="${max}" step="1"
+      aria-label="${label} (${unit === "%" ? "phần trăm" : "độ"})">
+    <span aria-hidden="true">${unit}</span>
+  </span>`;
+}
+
+function brandRange(id, label, min, max) {
+  return `<div class="brand-parameter">
+    <label for="${id}">${label}</label>
+    <div class="brand-value-controls">
+      <input id="${id}" type="range" min="${min}" max="${max}">
+      ${brandNumber(id, label, min, max, "%")}
+    </div>
+  </div>`;
+}
+
+function brandAngle(id, label) {
+  return `<div class="brand-parameter">
+    <label for="${id}">${label}</label>
+    <div class="brand-value-controls">
+      <select id="${id}">
+        <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
+      </select>
+      ${brandNumber(id, label, -180, 180, "°")}
+    </div>
+  </div>`;
+}
+
+const brandLibraryTemplate = `<details id="brand-panel" class="brand-panel" data-active-layer="logo">
     <summary>Logo thương hiệu</summary>
     <div class="brand-workspace">
       <div class="brand-settings">
-        <section class="brand-card" aria-labelledby="brand-logo-heading">
+        <div class="brand-switcher" role="group" aria-label="Lớp thương hiệu">
+          <button type="button" id="brand-tab-logo" data-brand-tab="logo" aria-controls="brand-logo-card" aria-pressed="true">Logo</button>
+          <button type="button" id="brand-tab-text" data-brand-tab="text" aria-controls="brand-text-card" aria-pressed="false">Chữ</button>
+        </div>
+        <section class="brand-card" id="brand-logo-card" aria-labelledby="brand-logo-heading">
           <h2 id="brand-logo-heading">Logo</h2>
           <div class="brand-fields">
-            <label>Logo đã lưu <select id="brand-logo"><option value="">Không gắn logo</option></select></label>
+            <label>
+              <span>Logo đã lưu <span id="brand-logo-count">(0)</span></span>
+              <select id="brand-logo" aria-label="Chọn logo để thêm vào ảnh"><option value="">Chọn logo để thêm</option></select>
+            </label>
             <div class="brand-library-actions">
-              <label class="brand-upload">Tải logo lên<input id="brand-files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-              <button id="brand-delete" type="button" hidden>Xóa logo</button>
+              <label class="brand-upload">Tải nhiều logo<input id="brand-files" type="file" accept="${imageAccept}" aria-describedby="brand-upload-hint" multiple></label>
+              <button id="brand-delete" type="button" title="Xóa logo khỏi thư viện" hidden>Xóa logo</button>
             </div>
           </div>
+          <p id="brand-upload-hint">Bạn cũng có thể kéo thả nhiều file vào khu vực Logo.</p>
+          <form id="brand-url-form" class="brand-url-form">
+            <label for="brand-url">Link ảnh logo</label>
+            <input id="brand-url" type="url" maxlength="5000" placeholder="https://example.com/logo.svg" required>
+            <button id="brand-url-submit" type="submit">Thêm từ link</button>
+          </form>
           <div id="brand-options" hidden>
+            <div class="brand-fields">
+              <label>
+                <span>Logo đang gắn <span id="brand-layer-count"></span></span>
+                <select id="brand-active-logo" aria-label="Chọn lớp logo để chỉnh"></select>
+              </label>
+              <div class="brand-library-actions">
+                <button id="brand-layer-remove" type="button">Bỏ lớp này</button>
+              </div>
+            </div>
             <div class="brand-fields brand-placement">
               <label>Vị trí nhanh <select id="brand-position">
                 <option value="">Tùy chỉnh</option>
@@ -32,17 +73,15 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
                 <option value="50,50">Giữa ảnh</option><option value="50,100">Giữa cạnh dưới</option>
                 <option value="0,100">Góc dưới trái</option><option value="100,100">Góc dưới phải</option>
               </select></label>
-              <label>Hướng <select id="brand-angle">
-                <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
-              </select></label>
-              <label>Vị trí ngang <input id="brand-x" type="range" min="0" max="100"></label>
-              <label>Vị trí dọc <input id="brand-y" type="range" min="0" max="100"></label>
-              <label>Kích thước <input id="brand-size" type="range" min="5" max="80"></label>
-              <label>Độ đậm <input id="brand-opacity" type="range" min="10" max="100"></label>
+              ${brandAngle("brand-angle", "Góc xoay")}
+              ${brandRange("brand-x", "Vị trí ngang", 0, 100)}
+              ${brandRange("brand-y", "Vị trí dọc", 0, 100)}
+              ${brandRange("brand-size", "Kích thước", 5, 80)}
+              ${brandRange("brand-opacity", "Độ đậm", 10, 100)}
             </div>
           </div>
         </section>
-        <section class="brand-card" aria-labelledby="brand-text-heading">
+        <section class="brand-card" id="brand-text-card" aria-labelledby="brand-text-heading">
           <div class="brand-card-heading">
             <h2 id="brand-text-heading">Chữ tùy chỉnh</h2>
             <label class="brand-toggle"><input id="brand-text-enabled" type="checkbox"> Gắn chữ</label>
@@ -58,13 +97,11 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
                 <label><input id="brand-text-bold" type="checkbox"> In đậm</label>
                 <label><input id="brand-text-outline" type="checkbox"> Viền tương phản</label>
               </div>
-              <label>Hướng chữ <select id="brand-text-angle">
-                <option value="0">Ngang</option><option value="-35">Chéo lên</option><option value="35">Chéo xuống</option>
-              </select></label>
-              <label>Kích thước chữ <input id="brand-text-size" type="range" min="5" max="95"></label>
-              <label>Vị trí ngang <input id="brand-text-x" type="range" min="0" max="100"></label>
-              <label>Vị trí dọc <input id="brand-text-y" type="range" min="0" max="100"></label>
-              <label>Độ đậm màu <input id="brand-text-opacity" type="range" min="10" max="100"></label>
+              ${brandAngle("brand-text-angle", "Góc xoay chữ")}
+              ${brandRange("brand-text-size", "Kích thước", 5, 95)}
+              ${brandRange("brand-text-x", "Vị trí ngang", 0, 100)}
+              ${brandRange("brand-text-y", "Vị trí dọc", 0, 100)}
+              ${brandRange("brand-text-opacity", "Độ đậm", 10, 100)}
             </div>
           </div>
         </section>
@@ -79,7 +116,21 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
         <p>Kéo logo hoặc chữ để đổi vị trí. Cấu hình được lưu trên trình duyệt này.</p>
       </aside>
     </div>
-  </details>
+  </details>`;
+
+export const imageToolsTemplate = `<div class="mip-image-tools">
+  <h1>Xử lý ảnh sản phẩm</h1>
+  <nav aria-label="Chế độ xử lý">
+    <button type="button" data-panel="single" aria-pressed="true">Một ảnh</button>
+    <button type="button" data-panel="batch" aria-pressed="false">Xử lý theo lô</button>
+    <button type="button" data-panel="products" aria-pressed="false">Theo website</button>
+    <a class="btn" id="image-catalog-link" href="#/?view=catalog">Theo dõi catalog</a>
+  </nav>
+  <label class="engine" id="watermark-engine-control">Công cụ xóa watermark
+    <select id="engine">
+      <option value="">Mặc định của dịch vụ</option>
+    </select>
+  </label>
   <section id="single">
     <div class="operation-controls">
       <label>Thao tác
@@ -105,28 +156,99 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       <p id="background-engine-note" hidden></p>
     </div>
     <form id="source-form" class="source">
-      <label for="source-url">Link trực tiếp đến ảnh gốc (JPG, PNG hoặc WebP)</label>
-      <input id="source-url" type="url" required maxlength="5000" placeholder="https://example.com/anh.jpg" title="Dán địa chỉ file ảnh, không phải đường dẫn trang sản phẩm.">
+      <label for="source-url">Link trực tiếp đến ảnh gốc</label>
+      <input id="source-url" type="url" required maxlength="5000" placeholder="https://example.com/anh.jpg" aria-describedby="source-formats" title="Dán link mở trực tiếp ảnh, kể cả link không có đuôi tệp.">
       <button type="submit">Xử lý từ link</button>
     </form>
     <div class="comparison">
-      <figure>
+      <figure class="original-card">
         <figcaption>Ảnh gốc</figcaption>
         <div class="preview"><span id="original-placeholder">Chọn ảnh hoặc dán link</span><div class="frame"><img id="original" alt="Ảnh gốc" hidden><div id="keep-overlay" class="selection-overlay" hidden><div id="keep-box" class="selection-box" hidden></div></div></div></div>
-        <label class="file">Chọn ảnh từ máy <input id="single-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <label class="file">
+          Chọn ảnh từ máy <input id="single-file" type="file" accept="${imageAccept}" aria-describedby="source-formats">
+          <small id="source-formats">JPG, PNG, WebP, GIF, SVG, BMP, AVIF, ICO</small>
+        </label>
       </figure>
-      <figure>
-        <figcaption>Kết quả</figcaption>
-        <div class="preview"><span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span><div class="frame" id="result-frame"><img id="result" alt="Ảnh sau xử lý" hidden><canvas id="result-brand-canvas" aria-label="Kéo logo hoặc chữ trực tiếp trên ảnh kết quả" hidden></canvas><div id="review-regions" aria-hidden="true" hidden></div><div id="crop-overlay" hidden><div id="crop-box" hidden></div></div></div></div>
+      <figure class="result-card">
+        <figcaption class="result-caption">
+          <span>Kết quả</span><span id="result-dimensions" aria-live="polite" hidden></span>
+        </figcaption>
+        <div class="preview">
+          <span id="result-placeholder">Ảnh sau xử lý sẽ hiện tại đây</span>
+          <div class="frame" id="result-frame">
+            <img id="result" alt="Ảnh sau xử lý" hidden>
+            <canvas id="result-brand-canvas" tabindex="0" aria-label="Chỉnh logo và chữ trên ảnh. Nhấn Delete để gỡ lớp đang chọn." hidden></canvas>
+            <button id="result-brand-copy" type="button" aria-label="Nhân đôi logo" title="Nhân đôi logo" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="12" height="12" rx="2"/>
+                <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>
+              </svg>
+            </button>
+            <button id="result-brand-clear-background" type="button" aria-label="Xóa nền logo" title="Xóa nền logo" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m7 20-4-4a2 2 0 0 1 0-3L13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-9 9H7Zm1-11 8 8m-4 3h9"/>
+              </svg>
+            </button>
+            <div id="review-regions" aria-hidden="true" hidden></div>
+            <div id="crop-overlay" hidden>
+              <div id="crop-box" hidden>
+                <button id="crop-move" type="button" aria-label="Di chuyển vùng cắt bằng các phím mũi tên" title="Kéo để di chuyển vùng cắt">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>
+                  </svg>
+                </button>
+                <button type="button" class="crop-corner" data-crop-corner="nw" aria-label="Đổi kích thước từ góc trên trái" title="Kéo để đổi kích thước"></button>
+                <button type="button" class="crop-corner" data-crop-corner="ne" aria-label="Đổi kích thước từ góc trên phải" title="Kéo để đổi kích thước"></button>
+                <button type="button" class="crop-corner" data-crop-corner="sw" aria-label="Đổi kích thước từ góc dưới trái" title="Kéo để đổi kích thước"></button>
+                <button type="button" class="crop-corner" data-crop-corner="se" aria-label="Đổi kích thước từ góc dưới phải" title="Kéo để đổi kích thước"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="crop-settings" class="crop-settings" hidden>
+          <label>Tỷ lệ nhanh
+            <select id="crop-ratio">
+              <option value="">Tự do</option>
+              <option value="1:1">Hình vuông · 1:1</option>
+              <option value="4:3">Ngang · 4:3</option>
+              <option value="16:9">Ngang · 16:9</option>
+              <option value="3:4">Dọc · 3:4</option>
+              <option value="9:16">Dọc · 9:16</option>
+            </select>
+          </label>
+          <label>Rộng (px)<input id="crop-width" type="number" min="1" step="1" inputmode="numeric"></label>
+          <label>Cao (px)<input id="crop-height" type="number" min="1" step="1" inputmode="numeric"></label>
+        </div>
         <div class="actions">
           <a id="download" class="button" download hidden>Tải ảnh</a>
-          <button id="result-brand-toggle" type="button" aria-pressed="false" hidden>Di chuyển logo / chữ</button>
+          <button id="result-brand-toggle" type="button" aria-pressed="false" title="Kéo, đổi cỡ hoặc xoay logo và chữ trên ảnh" hidden>Kéo / xoay</button>
           <button id="crop-start" type="button" disabled>Cắt ảnh</button>
           <button id="crop-apply" type="button" hidden disabled>Áp dụng cắt</button>
           <button id="crop-cancel" type="button" hidden>Hủy cắt</button>
           <button id="crop-reset" type="button" hidden>Bỏ cắt</button>
+          <button id="result-logo-settings-toggle" class="result-settings-button" type="button"
+            aria-expanded="false" aria-controls="result-logo-settings">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+              <path d="m10 3-.6 2.4-2 .9-2.2-.9-2 3.4 1.7 1.6v2.3l-1.7 1.7 2 3.4 2.2-.9 2 .9.6 2.2h4l.6-2.2 2-.9 2.2.9 2-3.4-1.7-1.7v-2.3l1.7-1.6-2-3.4-2.2.9-2-.9L14 3z"/>
+              <circle cx="12" cy="11.5" r="3"/>
+            </svg>
+            Chỉnh logo
+          </button>
+          <button id="result-logo-remove" type="button" hidden>Bỏ logo khỏi ảnh</button>
         </div>
       </figure>
+      <section id="result-logo-settings" class="result-logo-settings" aria-labelledby="result-logo-heading" hidden>
+        <header class="result-logo-header">
+          <h2 id="result-logo-heading">Chỉnh logo</h2>
+          <button id="result-logo-close" type="button">Về ảnh gốc</button>
+        </header>
+        <div id="result-logo-body" class="result-logo-body">
+          ${brandLibraryTemplate}
+        </div>
+        <footer class="result-logo-footer">
+          <button id="result-logo-apply" type="button" disabled>Áp dụng vào ảnh</button>
+        </footer>
+      </section>
     </div>
     <div class="actions">
       <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>

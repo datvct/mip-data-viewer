@@ -18,6 +18,8 @@ const (
 	imageMaxBytes   = 10 << 20
 	imageMaskMax    = 512 << 10
 	imageRequestMax = 15 << 20
+	// A processed 12 megapixel image can expand to almost 48 MB as RGBA PNG.
+	imagePreviewMax = 48 << 20
 )
 
 // imageProcessAPI proxies watermark previews to the image processor.
@@ -73,7 +75,7 @@ func (service *Service) writeWatermarkResult(ctx context.Context, w http.Respons
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(response.Body, imageprocessor.MaxOutputBytes))
+	_, _ = io.Copy(w, io.LimitReader(response.Body, imagePreviewMax))
 }
 
 // imageBackgroundAPI proxies the processor's /background operation for the embedded preview UI.
@@ -148,7 +150,7 @@ func (service *Service) writeBackgroundResult(ctx context.Context, w http.Respon
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, io.LimitReader(response.Body, imageprocessor.MaxOutputBytes))
+	_, _ = io.Copy(w, io.LimitReader(response.Body, imagePreviewMax))
 }
 
 func (service *Service) imageCapabilitiesAPI(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +223,7 @@ func imageSourceAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	body, mime, err := downloadPublicImage(ctx, input.URL)
+	body, mime, err := downloadPublicSourceImage(ctx, input.URL)
 	if err != nil {
 		httpx.WriteJSON(w, http.StatusUnprocessableEntity, M{"error": err.Error()})
 		return
@@ -229,6 +231,10 @@ func imageSourceAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if mime == "image/svg+xml" {
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

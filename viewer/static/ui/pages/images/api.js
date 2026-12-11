@@ -1,3 +1,5 @@
+import { imageMimeTypes, prepareImage, processorImageBytes } from './image-source.js';
+
 function base64(blob, limit) {
   if (blob.size > limit) throw new Error(`Tệp vượt quá ${limit / 1024} KB.`);
   return new Promise((resolve, reject) => {
@@ -56,17 +58,15 @@ async function getJSON(path) {
   return data;
 }
 
-async function readBrowserImage(value) {
+async function readBrowserImage(url) {
   try {
-    const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
     const response = await fetch(url, {
       mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", redirect: "follow",
       signal: AbortSignal.timeout(7000),
     });
     const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     const length = Number(response.headers.get("content-length"));
-    if (!response.ok || !response.body || !/^image\/(png|jpeg|webp)$/.test(type ?? "") ||
+    if (!response.ok || !response.body || !imageMimeTypes.has(type) ||
       (Number.isFinite(length) && length > 10 * 1024 * 1024)) {
       await response.body?.cancel();
       return;
@@ -87,15 +87,20 @@ async function readBrowserImage(value) {
 }
 
 async function downloadImage(value) {
-  const browserImage = await readBrowserImage(value);
+  let url;
+  try { url = new URL(value); } catch { throw new Error("Dán link ảnh HTTP hoặc HTTPS công khai."); }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) {
+    throw new Error("Dán link ảnh HTTP hoặc HTTPS công khai.");
+  }
+  const browserImage = await readBrowserImage(url);
   if (browserImage) return browserImage;
-  const response = await post("/api/image/source", { url: value });
+  const response = await post("/api/image/source", { url: url.href });
   return response.blob();
 }
 
 async function processImage(image, { engine, mask, template } = {}) {
   if (!/^image\/(png|jpeg|webp)$/.test(image.type)) throw new Error("Chọn ảnh PNG, JPEG hoặc WebP.");
-  const request = { image: await base64(image, 10 * 1024 * 1024), engine, mask, template };
+  const request = { image: await processorImageData(image), engine, mask, template };
   const response = await post("/api/image/process", request, { backgroundJob: true });
   if (response.status === 204) return { message: "Chưa nhận diện được watermark." };
   const regions = JSON.parse(response.headers.get("X-Watermark-Regions") ?? "[]");
@@ -108,9 +113,14 @@ async function processImage(image, { engine, mask, template } = {}) {
   return { image: await response.blob(), regions, message: used ? `${message} Công cụ đã dùng ${used.replaceAll(",", " + ")}.` : message };
 }
 
+async function processorImageData(image) {
+  const input = image.size > processorImageBytes ? await prepareImage(image) : image;
+  return base64(input, processorImageBytes);
+}
+
 async function processBackground(image, background, engine, region) {
   const response = await post("/api/image/background", {
-    image: await base64(image, 10 * 1024 * 1024),
+    image: await processorImageData(image),
     background, engine, region,
   }, { backgroundJob: true });
   if (response.headers.get("content-type") !== "image/png") {
