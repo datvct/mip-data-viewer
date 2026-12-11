@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +29,7 @@ func isDriveFile(u *url.URL) bool {
 			((u.Path == "/open" || u.Path == "/uc") && driveFileID.MatchString(u.Query().Get("id"))))
 }
 
-var documentStateURL = regexp.MustCompile(`(?i)"(?:pdfUrl|datasheetUrl|documentUrl|downloadUrl)"\s*:\s*("(?:[^"\\]|\\.)+")`)
+var documentStateURL = regexp.MustCompile(`(?i)"(?:pdf|datasheet|document|download|attachment|file)[_-]?url"\s*:\s*("(?:[^"\\]|\\.)+")`)
 
 func documentWebURL(u *url.URL) bool {
 	if u == nil || u.User != nil || u.Hostname() == "" || len(u.String()) > 2048 {
@@ -59,11 +61,16 @@ var documentPageClient = &http.Client{
 }
 
 type manufacturerPage struct {
-	URL       string             `json:"url"`
-	Title     string             `json:"title"`
-	Text      string             `json:"text"`
-	Truncated bool               `json:"truncated,omitempty"`
-	Links     []manufacturerLink `json:"-"`
+	URL        string             `json:"url"`
+	Title      string             `json:"title"`
+	Text       string             `json:"text"`
+	Truncated  bool               `json:"truncated,omitempty"`
+	Links      []manufacturerLink `json:"-"`
+	Heading    string             `json:"-"`
+	Publisher  string             `json:"-"`
+	ModelCells []string           `json:"-"`
+	References []manufacturerLink `json:"-"`
+	SiteSearch string             `json:"-"`
 }
 
 type manufacturerResearch struct {
@@ -71,7 +78,7 @@ type manufacturerResearch struct {
 	Documents []manufacturerLink `json:"documents"`
 }
 
-func fetchManufacturerPage(ctx context.Context, page manufacturerLink, model string) manufacturerPage {
+func fetchManufacturerPageWithMode(ctx context.Context, page manufacturerLink, model string, render bool) manufacturerPage {
 	u, err := url.Parse(page.URL)
 	if err != nil || !documentWebURL(u) {
 		return manufacturerPage{}
@@ -80,7 +87,7 @@ func fetchManufacturerPage(ctx context.Context, page manufacturerLink, model str
 	if isDriveFile(u) {
 		return readDriveDocument(ctx, u)
 	}
-	if name := documentURLName(u); name != "" {
+	if name := documentPathName(u); name != "" {
 		return manufacturerPage{Links: []manufacturerLink{{URL: u.String(), Title: name, Kind: "document"}}}
 	}
 	if sharedDocumentLink(u) {
@@ -90,7 +97,7 @@ func fetchManufacturerPage(ctx context.Context, page manufacturerLink, model str
 	if err != nil {
 		return manufacturerPage{}
 	}
-	request.Header.Set("Accept", "text/html, application/xhtml+xml, application/pdf, */*;q=0.5")
+	request.Header.Set("Accept", "text/html, application/xhtml+xml, */*;q=0.8")
 	response, err := documentPageClient.Do(request)
 	if err != nil {
 		return manufacturerPage{}
@@ -99,26 +106,45 @@ func fetchManufacturerPage(ctx context.Context, page manufacturerLink, model str
 	if response.StatusCode != http.StatusOK {
 		return manufacturerPage{}
 	}
-	if name := documentResponseName(response.Header, response.Request.URL); name != "" {
+	reader := bufio.NewReader(response.Body)
+	if name := documentResponseFile(response, reader); name != "" {
 		return manufacturerPage{Links: []manufacturerLink{{URL: u.String(), Title: name, Kind: "document"}}}
 	}
 	mimeType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mimeType != "text/html" && mimeType != "application/xhtml+xml" {
 		return manufacturerPage{}
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxDocumentPageBytes+1))
+	body, err := io.ReadAll(io.LimitReader(reader, maxDocumentPageBytes+1))
 	if err != nil || len(body) > maxDocumentPageBytes {
 		return manufacturerPage{}
 	}
 	base := response.Request.URL
 	result := readManufacturerPage(body, base)
+	result.Links = resolveManufacturerDownloads(ctx, result.Links)
+	if !render {
+		return result
+	}
 	for _, link := range result.Links {
 		if matchesDocumentModel(link, model) && (result.Truncated || len(result.Text) >= 240) {
 			return result
 		}
 	}
 	rendered := renderDocumentPage(ctx, base, response.Header.Get("Content-Type"), body)
-	result.Links = append(result.Links, rendered.Links...)
+	var added []manufacturerLink
+	for _, link := range rendered.Links {
+		if !slices.ContainsFunc(result.Links, func(existing manufacturerLink) bool { return existing.URL == link.URL }) {
+			added = append(added, link)
+		}
+	}
+	result.Links = mergeManufacturerLinks(result.Links, resolveManufacturerDownloads(ctx, added))
+	result.ModelCells = append(result.ModelCells, rendered.ModelCells...)
+	result.References = append(result.References, rendered.References...)
+	if result.Heading == "" {
+		result.Heading = rendered.Heading
+	}
+	if result.Publisher == "" {
+		result.Publisher = rendered.Publisher
+	}
 	if len(rendered.Text) > len(result.Text) {
 		result.Title, result.Text, result.Truncated = rendered.Title, rendered.Text, rendered.Truncated
 	}
@@ -179,14 +205,18 @@ func extractPageDocuments(body io.Reader, base *url.URL) []manufacturerLink {
 func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 	var links []manufacturerLink
 	var states []string
+	known, candidates := 0, 0
 	seen := make(map[string]bool)
 	add := func(href, title string, explicit bool) {
 		href = strings.TrimSpace(href)
-		if len(links) >= 12 || href == "" || len(href) > 2048 || strings.HasPrefix(href, "#") {
+		if href == "" || len(href) > 2048 || strings.HasPrefix(href, "#") {
 			return
 		}
 		u, err := base.Parse(href)
-		if err != nil || !documentWebURL(u) || u.String() == base.String() || seen[u.String()] {
+		if err != nil || !documentWebURL(u) {
+			return
+		}
+		if u.String() == base.String() || seen[u.String()] {
 			return
 		}
 		kind := "document"
@@ -197,11 +227,22 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 			}
 		} else if sharedDocumentLink(u) {
 			kind = "shared"
-		} else if documentURLName(u) == "" && !explicit {
-			if !downloadLabel.MatchString(title) || !strings.Contains(strings.ToLower(u.Path), "download") {
+		} else if documentPathName(u) == "" {
+			if !explicit && !documentURLHint(u) && !downloadLabel.MatchString(title) {
 				return
 			}
 			kind = "download"
+		}
+		if kind == "download" {
+			if candidates >= 12 {
+				return
+			}
+			candidates++
+		} else {
+			if known >= 24 {
+				return
+			}
+			known++
 		}
 		if title == "" {
 			title = documentURLName(u)
@@ -213,7 +254,7 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 		links = append(links, manufacturerLink{URL: u.String(), Title: title, PageURL: base.String(), Kind: kind})
 	}
 	for node := range root.Descendants() {
-		if len(links) >= 12 {
+		if known >= 24 && candidates >= 12 {
 			break
 		}
 		if node.Type != html.ElementNode {
@@ -249,17 +290,20 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 			}
 			title = strings.Join(strings.Fields(strings.Join(words, " ")), " ")
 		}
-		add(href, title, strings.EqualFold(attrs["type"], "application/pdf") ||
-			documentFileName(attrs["download"]))
-		for _, name := range []string{"data-download-url", "data-document-url", "data-pdf-url"} {
+		filename, download := attrs["download"]
+		if title == "" && filename != "" {
+			title = filename
+		}
+		add(href, title, strings.EqualFold(attrs["type"], "application/pdf") || download)
+		for _, name := range []string{"data-download-url", "data-document-url", "data-pdf-url", "data-attachment-url", "data-file-url"} {
 			add(attrs[name], title, true)
 		}
 	}
 	for _, state := range states {
-		if len(links) >= 12 {
+		if known >= 24 && candidates >= 12 {
 			break
 		}
-		for _, match := range documentStateURL.FindAllStringSubmatch(state, 12-len(links)) {
+		for _, match := range documentStateURL.FindAllStringSubmatch(state, 36) {
 			var value string
 			if len(match[1]) <= 2050 && json.Unmarshal([]byte(match[1]), &value) == nil {
 				add(value, "", true)
@@ -269,14 +313,14 @@ func extractDocumentLinks(root *html.Node, base *url.URL) []manufacturerLink {
 	return links
 }
 
-func discoverManufacturerPages(ctx context.Context, pages []manufacturerLink, model string) manufacturerResearch {
+func collectManufacturerPages(pages []manufacturerLink, read func(manufacturerLink) manufacturerPage) manufacturerResearch {
 	found := make([]manufacturerPage, min(4, len(pages)))
 	var group sync.WaitGroup
 	for i, page := range pages[:len(found)] {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			found[i] = fetchManufacturerPage(ctx, page, model)
+			found[i] = read(page)
 		}()
 	}
 	group.Wait()
@@ -289,7 +333,7 @@ func discoverManufacturerPages(ctx context.Context, pages []manufacturerLink, mo
 			result.Pages = append(result.Pages, page)
 		}
 		for _, link := range page.Links {
-			if len(result.Documents) >= 8 || seen[link.URL] || (link.PageURL != "" && !matchesDocumentModel(link, model)) {
+			if seen[link.URL] {
 				continue
 			}
 			seen[link.URL] = true

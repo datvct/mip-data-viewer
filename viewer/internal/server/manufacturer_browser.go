@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -51,7 +52,20 @@ func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, bod
 	go gateway.Serve(listener)
 	defer gateway.Close()
 
+	temporaryDir, err := os.MkdirTemp("", "mip-manufacturer-browser-")
+	if err != nil {
+		return manufacturerPage{}
+	}
+	defer os.RemoveAll(temporaryDir)
 	cmd := exec.CommandContext(renderCtx, "node", script, page.String(), "http://"+listener.Addr().String(), token)
+	cmd.Env = append(cmd.Environ(), "TMPDIR="+temporaryDir, "TEMP="+temporaryDir, "TMP="+temporaryDir)
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err == nil || errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Stderr = io.Discard
 	output, err := cmd.Output()
 	if err != nil {
@@ -68,8 +82,11 @@ func renderDocumentPage(ctx context.Context, page *url.URL, mimeType string, bod
 	for _, snapshot := range snapshots {
 		read := readManufacturerPage([]byte(snapshot), page)
 		result.Links = append(result.Links, read.Links...)
+		result.ModelCells = append(result.ModelCells, read.ModelCells...)
+		result.References = append(result.References, read.References...)
 		if len(read.Text) > len(result.Text) {
 			result.Title, result.Text, result.Truncated = read.Title, read.Text, read.Truncated
+			result.Heading, result.Publisher = read.Heading, read.Publisher
 		}
 	}
 	return result

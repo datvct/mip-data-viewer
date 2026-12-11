@@ -58,6 +58,10 @@ func Run(assets fs.FS) {
 
 	sitesDir := filepath.Join(*baseDir, "data", "sites")
 	sources := source.New(sitesDir, *groupsFile)
+	manufacturer, err := openManufacturerScan(sources, filepath.Join(*baseDir, "data"))
+	if err != nil {
+		log.Fatalf("Không mở được dữ liệu quét nguồn hãng: %v", err)
+	}
 	processor := imageprocessor.NewWithBackground(
 		os.Getenv("IMAGE_PROCESSOR_URL"), os.Getenv("WITHOUTBG_PROCESSOR_URL"),
 	)
@@ -66,8 +70,9 @@ func Run(assets fs.FS) {
 	importer := ingest.New(sources, *baseDir, *dumpsDir, *pythonBin)
 
 	mux := http.NewServeMux()
-	registerBrowseRoutes(mux, sources, productImages)
-	mux.HandleFunc("/api/item/manufacturer", manufacturerLookupHandler(sources))
+	registerBrowseRoutes(mux, sources, productImages, manufacturer)
+	manufacturer.register(mux, accounts.IsAdmin)
+	mux.HandleFunc("/api/item/manufacturer", manufacturer.lookupHandler)
 	productImages.RegisterRoutes(mux)
 	catalogs.RegisterRoutes(mux)
 	mux.Handle("/api/import/", importer)

@@ -25,6 +25,7 @@ function renderTree() {
   const home = !r.scope && !r.q && !r.view;
   let h = `<a class="t-all ${home ? 'on' : ''}" href="#/"><span class="label">Tổng quan</span></a>
     <a class="t-all ${r.view === 'images' ? 'on' : ''}" href="#/?view=images"><span class="label">Xử lí ảnh sản phẩm</span></a>
+    ${state.me?.role === 'admin' ? `<a class="t-all ${r.view === 'manufacturer' ? 'on' : ''}" href="#/?view=manufacturer"><span class="label">Tìm nguồn hãng</span></a>` : ''}
     ${state.me?.role === 'admin' ? `<a class="t-all ${r.view === 'catalog' ? 'on' : ''}" href="#/?view=catalog"><span class="label">Tiến độ catalog</span></a>
     <a class="t-all ${r.view === 'catalog-preview' ? 'on' : ''}" href="#/?view=catalog-preview"><span class="label">Xem trước catalog</span></a>` : ''}
     ${state.me?.role === 'admin' ? '' : '<!--'}<a class="t-all t-import ${r.view === 'import' ? 'on' : ''}" href="#/?view=import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="label">Nạp dữ liệu</span></a>${state.me?.role === 'admin' ? '' : '-->'}
