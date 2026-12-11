@@ -6,5 +6,6 @@ viewer/crawl-viewer
 .git
 .claude
 .env
+.deploy-env.lock
 
 **/node_modules

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"crawlviewer/internal/images"
 	"crawlviewer/internal/source"
@@ -18,18 +19,13 @@ const (
 )
 
 type M = map[string]any
-type ManufacturerResearch interface {
-	CatalogCandidateURLs(context.Context, source.M) ([]string, error)
-	CatalogPDFMatches(context.Context, []byte, string) bool
-}
 
 // Service coordinates catalog content and image jobs for the imported sites.
 type Service struct {
-	sources      *source.Store
-	images       *images.Service
-	baseDir      string
-	isAdmin      func(*http.Request) bool
-	manufacturer ManufacturerResearch
+	sources *source.Store
+	images  *images.Service
+	baseDir string
+	isAdmin func(*http.Request) bool
 
 	dbMu        sync.Mutex
 	databases   map[string]*catalogDatabase
@@ -41,14 +37,13 @@ type Service struct {
 	contentSlot chan struct{}
 }
 
-func New(sources *source.Store, images *images.Service, baseDir string, isAdmin func(*http.Request) bool, manufacturer ManufacturerResearch) *Service {
+func New(sources *source.Store, images *images.Service, baseDir string, isAdmin func(*http.Request) bool) *Service {
 	return &Service{
 		sources: sources, images: images, baseDir: baseDir, isAdmin: isAdmin,
-		manufacturer: manufacturer,
-		databases:    make(map[string]*catalogDatabase),
-		postgresURL:  strings.TrimSpace(os.Getenv("CATALOG_DATABASE_URL")),
-		jobs:         make(map[catalogRunKey]*catalogRun),
-		imageSlot:    make(chan struct{}, 1), contentSlot: make(chan struct{}, 1),
+		databases:   make(map[string]*catalogDatabase),
+		postgresURL: strings.TrimSpace(os.Getenv("CATALOG_DATABASE_URL")),
+		jobs:        make(map[catalogRunKey]*catalogRun),
+		imageSlot:   make(chan struct{}, 1), contentSlot: make(chan struct{}, 1),
 	}
 }
 
@@ -59,8 +54,12 @@ func (service *Service) InitializePostgres(ctx context.Context) error {
 	}
 	service.dbMu.Lock()
 	defer service.dbMu.Unlock()
-	_, err := service.postgresPool(ctx)
-	return err
+	for {
+		_, err := service.postgresPool(ctx)
+		if err == nil || !postgresStarting(err) || waitCatalogDelay(ctx, time.Second) != nil {
+			return err
+		}
+	}
 }
 
 func (service *Service) RegisterRoutes(mux *http.ServeMux) {

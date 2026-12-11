@@ -8,13 +8,15 @@ catalog, dùng PostgreSQL của Compose hoặc một PostgreSQL có sẵn.
 ```bash
 git clone <địa-chỉ-repo> db-crawl
 cd db-crawl
-umask 077
-cp .env.example .env
+./deploy.sh
 ```
 
-Trong `.env`, giữ `COMPOSE_PROFILES=catalog-postgres`, điền
-`CATALOG_POSTGRES_PASSWORD` và để trống `CATALOG_DATABASE_URL` nếu dùng
-database đi kèm. Điền `DOMAIN` nếu muốn dùng HTTPS. Để xử lý nội dung và ảnh
+Lần đầu deploy tự tạo `.env`, bật PostgreSQL của Compose, tạo mật khẩu
+database và mật khẩu quản trị nếu chưa có. Các giá trị được lưu trong `.env`
+để dùng lại khi cập nhật. Lấy `ADMIN_PASSWORD` trong file để đăng nhập lần đầu.
+
+Có thể chuẩn bị `.env` từ `.env.example` trước khi chạy nếu dùng tên miền hoặc
+hệ thống bên ngoài. Điền `DOMAIN` để bật HTTPS. Để xử lý nội dung và ảnh
 catalog, điền `CATALOG_N8N_WEBHOOK_URL`, `CATALOG_N8N_TOKEN` và cấu hình
 S3/MinIO trỏ tới bucket hiện có. `CATALOG_JOB_TOKEN` dùng khi hệ thống khác
 chủ động gọi API khởi chạy catalog.
@@ -27,18 +29,20 @@ rsync -avP viewer/data/sites/ user@server:db-crawl/viewer/data/sites/   # db đ�
 rsync -avP DUM_MIP/           user@server:db-crawl/DUM_MIP/             # file dump (~6 GB), để nạp lại khi cần
 ```
 
-Rồi trên máy chủ:
-
-```bash
-./deploy.sh
-```
-
-Lần đầu script hỏi **mật khẩu quản trị**. Xong thì mở:
+Đường dẫn viewer sau khi deploy:
 
 - có tên miền: `https://<DOMAIN>` (Caddy tự lấy chứng chỉ HTTPS; tên miền phải trỏ về IP máy chủ, mở cổng 80 và 443)
 - trong mạng LAN (có hay không có tên miền): `http://<IP-máy-chủ>:8765`
 
 Đăng nhập bằng mật khẩu quản trị → menu góc phải → **Đổi mật khẩu** để bật **mật khẩu xem** cho nhân viên.
+
+## Tự chạy sau khi server khởi động lại
+
+Sau lần deploy đầu, Docker tự khởi động lại PostgreSQL, viewer, dịch vụ ảnh
+và Caddy nếu đã bật. Viewer đợi PostgreSQL sẵn sàng trước khi mở website.
+Trên Linux dùng Docker Engine với systemd, `deploy.sh` tự bật `docker.service`
+lúc khởi động máy nếu tài khoản triển khai có quyền. Các container dùng
+`restart: unless-stopped`, nên thao tác dừng chủ động được giữ lại.
 
 ## Cập nhật code
 
@@ -61,6 +65,8 @@ Khi profile `catalog-postgres` được bật trong `.env`, Compose chạy Postg
 với database và user `catalog`. Viewer tự kết nối qua
 `catalog-postgres:5432` và tạo schema `crawl_catalog`, gồm view
 `crawl_catalog.cms_products`, ngay khi khởi động.
+Lệnh deploy hoàn tất sau khi kiểm tra truy vấn được view này trên PostgreSQL
+đi kèm.
 
 - CMS chạy trực tiếp trên cùng máy chủ dùng `127.0.0.1:5433` theo mặc định.
 - CMS chạy trong Docker trên cùng máy chủ cần tham gia mạng Compose của
@@ -70,6 +76,10 @@ với database và user `catalog`. Viewer tự kết nối qua
   Viewer cần quyền tạo hoặc cập nhật schema `crawl_catalog` và các view.
   CMS đọc `crawl_catalog.cms_products` bằng tài khoản có quyền truy cập schema
   và quyền `SELECT` trên view.
+- Nếu chỉ chạy viewer với SQLite, đặt `COMPOSE_PROFILES=` và để trống
+  `CATALOG_DATABASE_URL`.
+- Khi dùng lại volume PostgreSQL cũ, giữ `CATALOG_POSTGRES_PASSWORD` đã dùng
+  khi tạo database.
 
 Để kiểm tra database đi kèm sau deploy:
 
@@ -86,8 +96,8 @@ chép file lên server mới rồi khôi phục vào database mới trước khi
 pg_dump "$OLD_CATALOG_DATABASE_URL" --format=custom --schema=crawl_catalog \
   --no-owner --no-privileges --file=../catalog.dump
 
-# Server mới, sau khi đã điền .env và chép catalog.dump lên
-docker compose up -d --wait catalog-postgres
+# Server mới, sau khi đã chép catalog.dump lên
+./deploy.sh --db-only
 docker compose exec -T catalog-postgres pg_restore --no-owner --no-privileges \
   --exit-on-error -U catalog -d catalog < ../catalog.dump
 ./deploy.sh
@@ -100,15 +110,13 @@ Container viewer cần truy cập được n8n, trang hãng, CDN tài liệu và
 
 Khi file [`workflows/n8n-full-site-catalog.json`](workflows/n8n-full-site-catalog.json)
 thay đổi, cập nhật workflow **Full Site Catalog** trên n8n server và publish
-phiên bản mới. Kiểm tra credential OpenAI ở hai node tìm tài liệu và soạn nội
-dung. Webhook **Nhận sản phẩm** dùng Header Auth `X-Catalog-Token` với giá trị
+phiên bản mới. Kiểm tra credential OpenAI ở node **Soạn nội dung OpenAI**. Webhook **Nhận sản phẩm** dùng Header Auth `X-Catalog-Token` với giá trị
 `CATALOG_N8N_TOKEN`. Giữ nguyên Production URL của webhook nếu cập nhật workflow
 hiện tại. Nếu URL thay đổi, sửa `CATALOG_N8N_WEBHOOK_URL` trong `.env` rồi chạy
 lại `./deploy.sh`.
 
-Sau deploy, chọn một sản phẩm trong **Xem trước catalog**, bấm **Tìm tài liệu
-hãng và biên tập**, rồi thử tải PDF trong **Tài liệu đính kèm**. Bước kiểm tra
-link chạy khi viewer xử lý nội dung của sản phẩm.
+Sau deploy, chọn một sản phẩm trong **Xem trước catalog**, bấm **Biên tập nội
+dung**, rồi mở **Tài liệu đính kèm** để kiểm tra các link đã lưu.
 
 ## Lệnh hay dùng
 

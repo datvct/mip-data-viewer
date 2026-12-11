@@ -49,9 +49,7 @@ export async function renderManufacturerScan(route) {
       <h1>Tìm nguồn hãng</h1>
       <div class="catalog-toolbar">
         <label>Website <select data-site disabled></select></label>
-        <button class="btn primary" type="button" data-start disabled>Bắt đầu</button>
         <button class="btn" type="button" data-pause disabled>Tạm dừng</button>
-        <button class="btn" type="button" data-retry disabled>Tìm lại nguồn</button>
       </div>
       <div class="catalog-toolbar scan-secondary">
         <a class="btn" data-products hidden>Xem sản phẩm</a>
@@ -60,6 +58,7 @@ export async function renderManufacturerScan(route) {
       </div>
     </header>
     <section class="card catalog-task">
+      <p class="muted">Quét hàng loạt đang tạm dừng. Mở từng sản phẩm để tra cứu nguồn hãng.</p>
       <header><h2>Tiến độ tra cứu</h2><span class="muted" data-status>Đang tải…</span></header>
       <div class="catalog-task-count"><strong data-count>—</strong><span>đã tra cứu</span></div>
       <progress aria-label="Tiến độ tra cứu" max="1" value="0"></progress>
@@ -116,7 +115,6 @@ export async function renderManufacturerScan(route) {
 
   function draw(job) {
     const active = ["running", "stopping"].includes(job.status);
-    const retryPass = job.pass_kind === "retry" && job.status === "paused";
     el("status").textContent = job.status === "done" && job.pass_kind === "retry"
       ? "Đã hoàn tất lượt tìm lại" : statusLabels[job.status] || job.status;
     el("count").textContent = `${fmt(job.done)} / ${fmt(job.total)}`;
@@ -128,11 +126,7 @@ export async function renderManufacturerScan(route) {
     const progress = panel.querySelector("progress");
     progress.max = job.total || 1;
     progress.value = job.done;
-    el("start").disabled = active || !job.total || (job.status === "done" && job.done >= job.total);
-    el("start").textContent = job.status === "paused" && !retryPass ? "Tiếp tục" : "Bắt đầu";
     el("pause").disabled = job.status !== "running";
-    el("retry").disabled = active || !(job.missing || job.retry || job.attached || job.documents_only || job.pages_pending);
-    el("retry").textContent = retryPass ? "Tiếp tục tìm lại" : "Tìm lại nguồn";
     el("reset").disabled = active || (!job.done && job.status === "idle");
     el("current").hidden = !job.current?.length;
     el("current").textContent = job.current?.join(" · ") || "";
@@ -171,7 +165,7 @@ export async function renderManufacturerScan(route) {
     if (action) {
       inAction = true;
       site.disabled = true;
-      for (const key of ["start", "pause", "retry", "reset"]) el(key).disabled = true;
+      for (const key of ["pause", "reset"]) el(key).disabled = true;
     }
     try {
       const job = action
@@ -209,13 +203,13 @@ export async function renderManufacturerScan(route) {
     }
   }
 
-  for (const action of ["start", "pause", "retry"]) el(action).addEventListener("click", () => update(action));
+  el("pause").addEventListener("click", () => update("pause"));
   el("reset").addEventListener("click", () => {
     if (window.confirm(`Xóa toàn bộ tiến độ và kết quả quét nguồn hãng của ${site.value}?`)) void update("reset");
   });
   site.addEventListener("change", () => {
     rowRequest++;
-    for (const key of ["start", "pause", "retry", "reset"]) el(key).disabled = true;
+    for (const key of ["pause", "reset"]) el(key).disabled = true;
     el("rows").replaceChildren();
     lastRows = "";
     history.replaceState(null, "", toHash({ view: "manufacturer", site: site.value }));

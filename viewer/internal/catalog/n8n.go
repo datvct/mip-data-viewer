@@ -34,20 +34,16 @@ type catalogDispatchInput struct {
 }
 
 type catalogDraft struct {
-	JobID                  string                         `json:"job_id"`
-	Status                 string                         `json:"status"`
-	Error                  string                         `json:"error"`
-	Title                  string                         `json:"title"`
-	Description            string                         `json:"description"`
-	ShortDescription       string                         `json:"short_description"`
-	SEOTitle               string                         `json:"seo_title"`
-	MetaDescription        string                         `json:"meta_description"`
-	ReviewNotes            []string                       `json:"review_notes"`
-	ManufacturerSources    []string                       `json:"manufacturer_sources"`
-	ManufacturerCandidates []string                       `json:"manufacturer_candidates"`
-	AlternativeDocuments   []string                       `json:"alternative_documents"`
-	ManufacturerReferences []catalogManufacturerReference `json:"manufacturer_references"`
-	Parts                  []catalogPart                  `json:"product_parts"`
+	JobID            string        `json:"job_id"`
+	Status           string        `json:"status"`
+	Error            string        `json:"error"`
+	Title            string        `json:"title"`
+	Description      string        `json:"description"`
+	ShortDescription string        `json:"short_description"`
+	SEOTitle         string        `json:"seo_title"`
+	MetaDescription  string        `json:"meta_description"`
+	ReviewNotes      []string      `json:"review_notes"`
+	Parts            []catalogPart `json:"product_parts"`
 }
 
 func configuredCatalogDispatcher() *catalogDispatcher {

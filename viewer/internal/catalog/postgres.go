@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -20,6 +21,16 @@ const postgresSchema = "crawl_catalog"
 
 //go:embed cms_export.sql
 var cmsProductsView string
+
+// Docker may restart the viewer before PostgreSQL starts accepting connections.
+func postgresStarting(err error) bool {
+	var reported *pgconn.PgError
+	if errors.As(err, &reported) {
+		return reported.Code == "57P03" || strings.HasPrefix(reported.Code, "08")
+	}
+	var unavailable *pgconn.ConnectError
+	return errors.As(err, &unavailable)
+}
 
 // postgresPool is called under dbMu so requests share one pool and one schema.
 func (service *Service) postgresPool(ctx context.Context) (*sql.DB, error) {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -247,15 +246,6 @@ func (service *Service) processContentBatch(ctx, pause context.Context, db *cata
 			results = append(results, result)
 			continue
 		}
-		if service.manufacturer != nil {
-			candidates, err := service.manufacturer.CatalogCandidateURLs(pause, snapshot.sourceRecord)
-			if err != nil {
-				log.Printf("Đọc kết quả tra nguồn hãng %s/%d: %v", site, item.SourceID, err)
-			} else {
-				urls := normalizeDocumentURLs("", append(candidates, snapshot.Product.ManufacturerCandidateURLs...))
-				snapshot.Product.ManufacturerCandidateURLs = urls[:min(4, len(urls))]
-			}
-		}
 		result.Specs = snapshot.Product.Specs
 		result.Snapshot = &snapshot
 		id := strconv.FormatInt(item.ID, 10)
@@ -274,7 +264,6 @@ func (service *Service) processContentBatch(ctx, pause context.Context, db *cata
 		if err == nil {
 			var written []catalogContentResult
 			written, retry, err = resultsFromDrafts(requests, queued, drafts)
-			checkCatalogDocuments(ctx, written, service.manufacturer)
 			results = append(results, written...)
 			for _, result := range written {
 				succeeded = succeeded || result.Status == "draft"
@@ -340,10 +329,7 @@ func resultsFromDrafts(requests []catalogDispatchInput, queued map[string]catalo
 		result.Title, result.Description = draft.Title, draft.Description
 		result.ShortDescription, result.SEOTitle, result.MetaDescription = draft.ShortDescription, draft.SEOTitle, draft.MetaDescription
 		result.ReviewNotes = draft.ReviewNotes
-		result.ManufacturerSources, result.Parts = draft.ManufacturerSources, draft.Parts
-		result.manufacturerCandidates = draft.ManufacturerCandidates
-		result.alternativeDocuments = draft.AlternativeDocuments
-		result.ManufacturerReferences = draft.ManufacturerReferences
+		result.Parts = draft.Parts
 		if result.Status == "draft" && result.valid() {
 			result.Description = request.Evidence.restoreDescriptionTables(result.Description)
 			succeeded++

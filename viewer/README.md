@@ -86,7 +86,7 @@ trong dữ liệu nguồn để tra cứu.
 
 Import `workflows/n8n-full-site-catalog.json` vào n8n. Tạo credential **Header Auth**
 cho node **Nhận sản phẩm** với tên header `X-Catalog-Token` và một token riêng.
-Gắn credential **OpenAI API** cho **Tìm tài liệu chính hãng** và **Soạn nội dung OpenAI**, publish workflow rồi điền
+Gắn credential **OpenAI API** cho **Soạn nội dung OpenAI**, publish workflow rồi điền
 `CATALOG_N8N_WEBHOOK_URL` bằng **Production URL** và `CATALOG_N8N_TOKEN` bằng token
 đó trong `.env`. Khởi động lại viewer để nạp cấu hình.
 
@@ -107,36 +107,15 @@ Viewer gửi webhook n8n ở nền ngay sau khi nhận yêu cầu. Bạn có th�
 trong lúc nội dung và ảnh đang xử lý. Nút này dùng phiên quản trị của viewer
 và chỉ cần cấu hình webhook ở chiều viewer gọi n8n.
 Viewer gom tối đa 5 sản phẩm vào mỗi webhook và chờ kết quả lô trước khi gửi lô tiếp.
-n8n đưa sản phẩm vào **Lặp theo lô nội dung**, tìm nguồn hãng rồi biên tập song song tối đa
-3 sản phẩm mỗi vòng rồi trả cả lô qua cổng **done**. Viewer ghép bản nháp
-theo mã tác vụ và ghi các kết quả nhận được trong cùng một giao dịch. Dịch vụ ảnh chạy nền
-song song. Với lô 5, luồng bình thường dùng 200 lượt gọi webhook cho 1.000 sản
-phẩm đang chờ và 400 lượt cho 2.000 sản phẩm. Mỗi sản phẩm có lượt tìm nguồn và
-lượt biên tập riêng. Nếu tra cứu lỗi hoặc thiếu tài liệu đủ căn cứ, lượt biên tập
-dùng JSON ban đầu. Viewer mặc định nghỉ 500 ms giữa các lô.
+n8n biên tập dữ liệu crawl tối đa 3 sản phẩm mỗi vòng và trả kết quả qua cổng
+**done**. Viewer ghi bản nháp theo mã tác vụ. Mỗi sản phẩm dùng một lượt
+biên tập OpenAI. Viewer mặc định nghỉ 500 ms giữa các lô. Dịch vụ ảnh chạy
+song song.
 
-Khi dump MIP có kết quả tra cứu trong `ManufacturerLookup.sources`, viewer
-ghép chúng theo `Content.id` và gửi tối đa 4 URL mỗi sản phẩm. Nếu đã map link
-trong n8n, truyền `manufacturer_candidate_urls` ở mỗi phần tử `items` hoặc
-bên trong `product`. Mảng nhận chuỗi URL HTTPS hoặc object có trường `url`.
-Workflow ưu tiên mở các URL này để kiểm tra hãng và model, rồi tìm thêm khi
-nguồn chưa đủ. Node tra cứu gửi thêm tối đa 2 link tài liệu crawl sau khi bỏ
-trùng, dùng ngữ cảnh web thấp và giới hạn 5 lượt công cụ nếu có ít nhất 2 URL
-gợi ý, hoặc 6 lượt khi thiếu link. Xem `body.usage.input_tokens` và
-`body.usage.output_tokens` của node **Tìm tài liệu chính hãng** để đo chi phí.
-Link đã xác minh được lưu trong **Nguồn tham khảo** và **Tài liệu**
-của sản phẩm. Khi thiếu file hãng, workflow có thể tìm tối đa hai PDF đúng hãng
-và model trên website nhà phân phối, đại lý hoặc kho tài liệu. Viewer kiểm tra
-file còn tải được rồi thêm vào **Tài liệu**. Link từ dữ liệu crawl tiếp tục làm
-nguồn dự phòng.
-
-Các link đã lưu từ **Nguồn hãng → Tra cứu trong ứng dụng** hoặc từ lượt quét
-nguồn hãng cũng được đưa vào danh sách gợi ý khi chạy Full Site Catalog cho
-sản phẩm tương ứng. Ưu tiên trang sản phẩm và PDF đã tìm được. Để cập nhật
-sản phẩm đã xử lý, dùng **Tìm tài liệu hãng và biên tập** trong **Xem trước catalog**.
-
-Trong **Xem trước catalog**, mở sản phẩm đã có trong catalog rồi dùng nút
-**Tìm tài liệu hãng và biên tập** để cập nhật riêng nội dung của sản phẩm đó.
+Catalog giữ các link tài liệu đã lưu và bổ sung tài liệu crawl cho sản phẩm
+chưa có link. Trong **Xem trước catalog**, dùng **Biên tập nội dung** để cập
+nhật riêng sản phẩm. Tra cứu nguồn hãng theo từng sản phẩm vẫn có ở tab
+**Nguồn hãng**. Trang quét hàng loạt hiện dùng để xem và tải kết quả đã lưu.
 
 Node **Soạn nội dung OpenAI** mặc định dùng `gpt-6-luna`, đặt `reasoning.effort`
 là `none` và giới hạn 6.000 token đầu ra. Mỗi lượt nhận mô tả, toàn bộ thông số
@@ -234,8 +213,7 @@ khi sản phẩm chưa có link.
 `document_urls_json` vẫn cung cấp danh sách URL tài liệu theo sản phẩm. Trang
 **Xem trước catalog** hiển thị danh sách dưới mục **Tài liệu đính kèm**.
 Workflow tự lấy hãng từ thông tin sản phẩm hoặc nhận diện từ tiêu đề khi thiếu.
-Link tìm kiếm chỉ được thêm khi công cụ đã mở tài liệu và đối chiếu đúng model.
-Nếu tìm kiếm không có kết quả phù hợp, catalog tiếp tục bằng dữ liệu nguồn.
+Bản ghi đã qua tra cứu vẫn giữ nguồn hãng đã được đối chiếu.
 `product_details_json` lấy Model, Xuất xứ, Hãng sản xuất và Bảo hành
 từ bảng thông số và metadata nguồn. Thời hạn, điều kiện bảo hành và ghi chú
 được giữ thành mục riêng khi có. Mỗi mục có `key`, `name` và `value`.
@@ -254,8 +232,7 @@ chi tiết và loại. Mảng rỗng nghĩa là kết quả chưa có dữ liệ
 trong JSON nguồn, kể cả mã hoặc số lượng. Bảng thông số nguồn và bảng của hãng
 được giữ riêng để website hiển thị đúng xuất xứ và phạm vi của từng thông số.
 Khi lên phiên bản mới, viewer bổ sung trường linh kiện gốc cho các bản ghi cũ
-còn đối chiếu được với nguồn. Để lấy bảng chi tiết từ hãng cho bản đã xử lý,
-dùng **Tìm tài liệu hãng và biên tập**.
+còn đối chiếu được với nguồn.
 `processed_image_urls_json` là danh sách ảnh đã xử lý theo thứ tự gallery.
 `image_url` là ảnh chính. Trang **Xem trước catalog** hiển thị kết quả từng ảnh và
 có thể chạy riêng sản phẩm đang xem. Ảnh đã lưu được dùng lại khi xử lý tiếp.

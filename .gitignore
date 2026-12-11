@@ -16,5 +16,6 @@ __pycache__/
 
 # Cấu hình Docker riêng của từng máy (có mật khẩu)
 .env
+.deploy-env.lock/
 
 viewer/manufacturer-browser/node_modules/

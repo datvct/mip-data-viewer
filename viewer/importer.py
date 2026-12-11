@@ -21,7 +21,6 @@ import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DUMPS = ROOT.parent / 'DUM_MIP'
@@ -116,34 +115,6 @@ def insert_rows(con, batch):
     con.executemany('INSERT INTO body VALUES (?,?,?)', [(r[0], r[BLOB_I], r[CLEAN_I]) for r in batch])
 
 
-def manufacturer_lookup_links(sources):
-    """Rank MIP's source pages and document URLs for the catalog lookup."""
-    if not isinstance(sources, list):
-        return
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        exact = source.get('match') == 'exact'
-        read = source.get('read') is True
-        official = source.get('originalPublisher') is True
-        priority = 40 * (exact and read and official) + 8 * exact + 4 * (source.get('brandDomain') is True) + 2 * read
-        documents = source.get('documents')
-        checked = source.get('checkedDocuments')
-        links = [(source.get('url'), priority + 1)]
-        if isinstance(documents, list):
-            checked = checked if isinstance(checked, list) else []
-            links.extend((url, priority + (2 if url in checked else 0)) for url in documents)
-        for url, score in links:
-            if not isinstance(url, str) or len(url) > 2048 or any(ch.isspace() or ch == '\\' for ch in url):
-                continue
-            try:
-                parsed = urlsplit(url)
-                if parsed.scheme == 'https' and parsed.hostname and parsed.username is None and parsed.port in (None, 443):
-                    yield parsed._replace(fragment='').geturl(), score
-            except ValueError:
-                continue
-
-
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE content (
@@ -159,10 +130,6 @@ CREATE TABLE content (
 -- nội dung nén để riêng, giúp bảng content gọn và lọc/đếm nhanh
 CREATE TABLE body (id INTEGER PRIMARY KEY, blob BLOB, clean BLOB);
 CREATE TABLE failed (kind TEXT, url TEXT, status TEXT, attempts INTEGER, error TEXT, final_url TEXT);
-CREATE TABLE manufacturer_lookup_links (
-  content_id TEXT NOT NULL, url TEXT NOT NULL, priority INTEGER NOT NULL, updated_at TEXT NOT NULL,
-  PRIMARY KEY (content_id, url)
-);
 """
 POST = """
 CREATE INDEX ix_kind ON content(kind);
@@ -288,7 +255,7 @@ def import_dump(dump_path: str, out_dir: str):
 
     counts, url_status, sitemap_status, asset_status = {}, {}, {}, {}
     project, sources, jobs = None, [], []
-    batch, fbatch, lookup_batch = [], [], []
+    batch, fbatch = [], []
     cur_table, cols = None, None
     rid = 0
 
@@ -299,14 +266,6 @@ def import_dump(dump_path: str, out_dir: str):
         if fbatch:
             con.executemany('INSERT INTO failed VALUES (?,?,?,?,?,?)', fbatch)
             fbatch.clear()
-        if lookup_batch:
-            con.executemany('''
-                INSERT INTO manufacturer_lookup_links VALUES (?,?,?,?)
-                ON CONFLICT(content_id, url) DO UPDATE SET priority=excluded.priority, updated_at=excluded.updated_at
-                WHERE (excluded.priority, excluded.updated_at) >
-                      (manufacturer_lookup_links.priority, manufacturer_lookup_links.updated_at)
-            ''', lookup_batch)
-            lookup_batch.clear()
 
     with gzip.open(dump, 'rt', encoding='utf-8', errors='replace') as f:
         for line in f:
@@ -408,18 +367,6 @@ def import_dump(dump_path: str, out_dir: str):
                 if rid % 100000 == 0:
                     print(f'  {key}: {rid:,} trang ({time.time() - t0:.0f}s)', flush=True)
 
-            elif cur_table == 'ManufacturerLookup':
-                row = {c: unesc(v) for c, v in zip(cols, parts)}
-                if not row.get('contentId'):
-                    continue
-                try:
-                    lookup_sources = json.loads(row.get('sources') or '[]')
-                except ValueError:
-                    continue
-                lookup_batch.extend((row['contentId'], url, score, row.get('updatedAt') or '')
-                                    for url, score in manufacturer_lookup_links(lookup_sources))
-                if len(lookup_batch) >= 2000:
-                    flush()
             elif cur_table == 'CrawlUrl':
                 d = dict(zip(cols, parts))
                 st = d.get('status')

@@ -25,8 +25,6 @@ type catalogOriginalProduct struct {
 	ImageURLs           []string               `json:"image_urls"`
 	Documents           []string               `json:"document_urls"`
 	SourceParts         []catalogSourceParts   `json:"source_parts,omitempty"`
-
-	ManufacturerCandidateURLs []string `json:"manufacturer_candidate_urls,omitempty"`
 }
 
 func (product catalogOriginalProduct) productDetails() []catalogProductDetail {
@@ -113,7 +111,6 @@ func productSnapshot(site string, item catalogWorkItem, record M, body catalogSo
 			imageURLs = append(imageURLs, image.URL)
 		}
 	}
-	candidateURLs, _ := record["manufacturer_candidate_urls"].([]string)
 	return catalogProductSnapshot{
 		Product: catalogOriginalProduct{
 			Title: text("title"), SKU: text("sku"), Brand: text("brand"), Category: text("category"),
@@ -122,8 +119,6 @@ func productSnapshot(site string, item catalogWorkItem, record M, body catalogSo
 			Details:  body.productDetails(specs, text("brand")),
 			ImageURL: primary, ImageURLs: imageURLs, Documents: body.documentURLs(item.SourceURL),
 			SourceParts: body.sourceParts(),
-
-			ManufacturerCandidateURLs: candidateURLs,
 		},
 		Source: catalogProductSource{
 			Site: site, Kind: text("kind"), ID: item.SourceID, ContentID: item.ContentID, URL: item.SourceURL, Revision: item.Revision,

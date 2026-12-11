@@ -14,7 +14,7 @@ services:
     volumes:
       - catalog_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "catalog", "-d", "catalog"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "catalog", "-d", "catalog"]
       interval: 5s
       timeout: 3s
       retries: 10

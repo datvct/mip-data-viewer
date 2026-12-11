@@ -69,7 +69,6 @@ func (scan *manufacturerScan) register(mux *http.ServeMux, isAdmin func(*http.Re
 func (scan *manufacturerScan) applyAction(r *http.Request, site string) error {
 	var input struct {
 		Action string `json:"action"`
-		Mode   string `json:"mode"`
 	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") ||
 		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 2048)).Decode(&input) != nil {
@@ -77,13 +76,7 @@ func (scan *manufacturerScan) applyAction(r *http.Request, site string) error {
 	}
 	switch input.Action {
 	case "start", "retry":
-		if input.Mode == "" {
-			input.Mode = "fast"
-		}
-		if input.Mode != "fast" && input.Mode != "strict" {
-			return errors.New("Chế độ quét không hợp lệ.")
-		}
-		return scan.start(site, input.Action, "fast")
+		return errors.New("Quét nguồn hãng hàng loạt đang tạm dừng. Có thể tra cứu trong chi tiết từng sản phẩm.")
 	case "pause":
 		return scan.pause(site)
 	case "reset":

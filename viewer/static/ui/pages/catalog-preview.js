@@ -116,7 +116,7 @@ function productPreview(item, site) {
     <section class="preview-section">
       <div class="preview-section-heading">
         <h3>Nội dung đã xử lý</h3>
-        <button type="button" class="btn" data-preview-process-content>Tìm tài liệu hãng và biên tập</button>
+        <button type="button" class="btn" data-preview-process-content>Biên tập nội dung</button>
       </div>
       <p class="small" data-preview-content-feedback role="status" hidden></p>
       ${item.description ? renderMarkdown(item.description) : '<p class="muted">Chưa có mô tả đã xử lý.</p>'}
@@ -303,7 +303,7 @@ export async function renderCatalogPreview(route) {
     try {
       const endpoint = content ? '/api/catalog/process-product-content' : '/api/catalog/process-product-images';
       await send('POST', endpoint, { site: name, id: Number(id) });
-      feedback.textContent = content ? 'Đang tìm nguồn hãng và biên tập nội dung…' : 'Đang xử lý từng ảnh. Bạn có thể rời trang và quay lại xem kết quả.';
+      feedback.textContent = content ? 'Đang biên tập nội dung…' : 'Đang xử lý từng ảnh. Bạn có thể rời trang và quay lại xem kết quả.';
       while (button.isConnected) {
         const data = await api('/api/catalog/status', { site: name });
         if (!(content ? data.content_running : data.image_running)) {

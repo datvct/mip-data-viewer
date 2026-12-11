@@ -113,19 +113,7 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 		Site: "fixture.test", Revision: revision, Status: "draft",
 		Title: " Cảm biến áp suất XP-24 ", Description: "## Đặc điểm\n\nDùng nguồn 24 V.",
 		ShortDescription: "Cảm biến XP-24 dùng nguồn 24 V.", SEOTitle: "Cảm biến áp suất XP-24",
-		MetaDescription:     "Thông tin cảm biến áp suất XP-24 với nguồn cấp 24 V.",
-		ManufacturerSources: []string{"https://manufacturer.test/XP-24.pdf", "javascript:alert(1)"},
-		ManufacturerReferences: []catalogManufacturerReference{
-			{
-				URL: "https://manufacturer.test/XP-24.pdf", Title: "Bảng dữ liệu XP-24",
-				Specifications: []catalogManufacturerSpec{
-					{Name: "Nguồn cấp", Value: "24 V", Context: "XP-24"},
-					{Name: "Nguồn cấp", Value: "12 V", Context: "XP-24-L"},
-				},
-				Parts: []catalogPart{{Name: "Giá lắp", Details: "Mã XP-14", Kind: "optional_accessory"}},
-			},
-			{URL: "https://different-source.test/manual", Title: "Tài liệu chưa đối chiếu"},
-		},
+		MetaDescription: "Thông tin cảm biến áp suất XP-24 với nguồn cấp 24 V.",
 		Parts: []catalogPart{
 			{Name: "Đầu nối M12", Details: "Đi kèm", Kind: "included_accessory"},
 		},
@@ -190,6 +178,19 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 			var state, notes string
 			if err := db.QueryRow("SELECT content_status,review_notes_json FROM products WHERE product_key=$1", result.Key).Scan(&state, &notes); err != nil || state != tc.wantState {
 				t.Fatalf("content state %q, notes %s, err %v", state, notes, err)
+			}
+			if tc.name == "ok" {
+				const crawledManual = `["https://fixture.test/pdf/manual.pdf?download=1"]`
+				var documents string
+				if err := db.QueryRow("SELECT document_urls_json FROM products WHERE product_key='ok'").Scan(&documents); err != nil || documents != crawledManual {
+					t.Fatalf("documents from crawl = %s, err %v", documents, err)
+				}
+				mustExecCatalogSQL(t, db, `UPDATE products SET
+					manufacturer_sources_json='["https://manufacturer.test/XP-24.pdf"]',
+					manufacturer_references_json='[{"url":"https://manufacturer.test/XP-24.pdf","specifications":[{"name":"Nguồn cấp","value":"12 V","context":"XP-24-L"}]}]',
+					document_urls_json='["https://manufacturer.test/XP-24.pdf","https://fixture.test/pdf/manual.pdf?download=1"]',
+					product_parts_json='[{"name":"Đầu nối M12","kind":"included_accessory"},{"name":"Giá lắp","details":"XP-14","kind":"optional_accessory"}]'
+					WHERE product_key='ok'`)
 			}
 			if tc.name == "retains-factual-notes" && !strings.Contains(notes, result.ReviewNotes[0]) {
 				t.Fatalf("missing factual note in %s", notes)
@@ -272,12 +273,12 @@ func TestCatalogOutputRequiresReadyContentAndImage(t *testing.T) {
 		t.Fatalf("refresh ready content: %v, %v", saved, err)
 	}
 	var sources, parts, references, rawParts string
-	if err := db.QueryRow(`SELECT description,manufacturer_sources_json,product_parts_json,manufacturer_references_json,source_parts_json
+	if err := db.QueryRow(`SELECT description,manufacturer_sources_json,product_parts_json,manufacturer_references_json,source_parts_json,document_urls_json
 		FROM publishable_products WHERE product_key='ok'`).
-		Scan(&description, &sources, &parts, &references, &rawParts); err != nil || description != refresh.Description ||
+		Scan(&description, &sources, &parts, &references, &rawParts, &documents); err != nil || description != refresh.Description ||
 		sources != `["https://manufacturer.test/XP-24.pdf"]` || !strings.Contains(parts, "Đầu nối M12") ||
 		!strings.Contains(parts, "XP-14") || !strings.Contains(references, `"value":"12 V","context":"XP-24-L"`) ||
-		strings.Contains(references, "different-source.test") || rawParts != `[{"accessories":[{"sku":"M12","quantity":2}]}]` {
+		documents != expectedDocuments || rawParts != `[{"accessories":[{"sku":"M12","quantity":2}]}]` {
 		t.Fatalf("refresh description=%q sources=%s parts=%s references=%s source parts=%s err=%v", description, sources, parts, references, rawParts, err)
 	}
 }
