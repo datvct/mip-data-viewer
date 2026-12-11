@@ -7,6 +7,8 @@ import { state } from "../core/state.js";
 
 const JUNK = /(logo|icon|btn[-_]|button|sprite|banner|avatar|loading|placeholder|\/skins?\/|facebook|zalo|youtube|messenger|hotline|flag|cart|payment|blank\.gif|pixel|\.svg(\?|$))/i;
 
+export const manufacturerSearchProviders = { google: "Google", openserp: "Google qua OpenSERP" };
+
 function manufacturerLookup(product) {
   if (product.kind !== "product") return "";
   const query = product.manufacturer_search_query;
@@ -18,15 +20,15 @@ function manufacturerLookup(product) {
   const distributor = reviewed.filter(link => link.kind === "distributor" || link.kind === "document");
   return `<section class="source-lookup" aria-label="Tra cứu nguồn hãng">
     <h3>Nguồn hãng</h3>
-    <p class="muted">${esc(query)}</p>
+    <p class="muted">${esc(subject)}</p>
     <div class="d-actions">
-      <a class="btn primary" href="${search(query)}" target="_blank" rel="noopener noreferrer">Tìm trên Google ↗</a>
+      <a class="btn primary" href="${search(subject)}" target="_blank" rel="noopener noreferrer">Tìm trên Google ↗</a>
       <button class="btn" type="button" data-manufacturer-search>Tra cứu trong ứng dụng</button>
       <a class="btn" href="${search(`${subject} official product`)}" target="_blank" rel="noopener noreferrer">Tìm trang hãng ↗</a>
-      <a class="btn" href="${search(`${query} filetype:pdf`)}" target="_blank" rel="noopener noreferrer">Tìm datasheet PDF ↗</a>
+      <a class="btn" href="${search(`${subject} (datasheet OR manual OR downloads)`)}" target="_blank" rel="noopener noreferrer">Tìm tài liệu kỹ thuật ↗</a>
     </div>
     <form class="d-actions" data-manufacturer-page>
-      <input name="page_url" type="url" aria-label="Link trang chứa tài liệu" placeholder="Dán link trang chứa tài liệu" required>
+      <input name="page_url" type="url" aria-label="Link trang chứa tài liệu" placeholder="Dán link kết quả Google hoặc link tài liệu" required>
       <button class="btn" type="submit">Đọc tài liệu từ link</button>
     </form>
     <section class="source-reader" aria-label="Xem nội dung nguồn">
@@ -133,12 +135,16 @@ function mountManufacturerLookup(panel, markup, item) {
       ? `<h4>Tài liệu đính kèm</h4><ul class="docs">${researchLinks(attached)}${documentLinks(originalLinks)}</ul>`
       : "";
     const status = reading || search;
+    const provider = manufacturerSearchProviders[status?.search_provider];
     const message = search?.pending ? "Đang tìm trên web…"
       : status?.error || status?.warning
         || (status?.lookup_state === "attached" ? `Đã tra cứu trên web. Hiện chỉ có tài liệu đính kèm. ${status.lookup_issue || ""}` : "")
         || (status?.lookup_state === "documents" ? "Đã lưu tài liệu. Chưa mở được trang web liên quan." : "")
         || status?.issue
-        || (status?.saved ? "Đã lưu liên kết vào kết quả quét." : "");
+        || (status?.saved && (provider
+          ? `Đã lưu nguồn tìm qua ${provider}.`
+          : "Đã lưu liên kết vào kết quả quét."))
+        || "";
     results.textContent = message;
     for (const control of panel.querySelectorAll("[data-read-source]")) {
       control.disabled = button.disabled;

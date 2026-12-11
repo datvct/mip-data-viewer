@@ -89,6 +89,7 @@ if [ ! -f "$DATA_DIR/groups.json" ]; then
 fi
 
 command -v curl >/dev/null 2>&1 || { echo "Cần curl để kiểm tra dịch vụ xử lý ảnh." >&2; exit 1; }
+prepare_manufacturer_reader
 prepare_processor
 export IMAGE_PROCESSOR_URL="http://127.0.0.1:$IMAGE_PORT"
 if curl -sS --max-time 1 "$IMAGE_PROCESSOR_URL/health" >/dev/null 2>&1; then

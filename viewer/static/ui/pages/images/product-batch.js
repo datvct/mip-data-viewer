@@ -275,7 +275,7 @@ export function mountProductBatch($, { getEngine, isBusy, setBusy, isDisposed })
           try {
             const response = await post("/api/image/process-product", {
               site, id: item.id, engine: selectedEngine,
-            });
+            }, { backgroundJob: true });
             const result = await response.json();
             item.image_gallery = result.images || item.image_gallery;
             item.processed_image_url = result.url || "";

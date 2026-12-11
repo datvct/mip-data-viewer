@@ -19,3 +19,4 @@ __pycache__/
 .deploy-env.lock/
 
 viewer/manufacturer-browser/node_modules/
+viewer/manufacturer-browser/.venv/

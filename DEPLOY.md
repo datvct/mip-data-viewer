@@ -121,14 +121,27 @@ dung**, rồi mở **Tài liệu đính kèm** để kiểm tra các link đã l
 
 ## Lệnh hay dùng
 
-Tab **Nguồn hãng → Tìm trên web** dùng SearXNG của MIP với định dạng JSON.
-App thử Google trước rồi thử Bing/DuckDuckGo nếu cần. Đặt `SEARXNG_URL` trong
+Để **Nguồn hãng → Tra cứu trong ứng dụng** và quét theo lô lấy kết quả
+Google trước, lấy khóa từ [Serper](https://serper.dev/) và đặt
+`SERPER_API_KEY` trong `.env` của máy chủ. Chạy lại `./run-local.sh` ở local
+hoặc `./deploy.sh` ở production để nạp cấu hình. Mỗi truy vấn mới qua Serper
+dùng một lượt tìm kiếm của tài khoản.
+
+Cả tab **Nguồn hãng** và nút **Tìm lại nguồn** ở trang quét theo lô dùng cùng
+cấu hình. Nếu đã chạy OpenSERP, đặt `OPENSERP_URL` thành địa chỉ dịch vụ mà viewer có
+thể truy cập, ví dụ `http://127.0.0.1:7000` cho local. Viewer dùng API
+Google Search của OpenSERP và ưu tiên liên kết nguồn trực tiếp.
+
+Viewer thử các dịch vụ đã cấu hình theo thứ tự Serper rồi OpenSERP.
+Nếu chưa có trang phù hợp, app tiếp tục qua SearXNG và website hãng.
+Đặt `SEARXNG_URL` trong
 `.env` thành địa chỉ SearXNG mà
 container viewer truy cập được. Khi chạy local, mặc định là
 `http://127.0.0.1:8888`. Các nút mở Google trong trình duyệt vẫn dùng được
 khi SearXNG chưa chạy hoặc đang gặp CAPTCHA. Có thể dán trực tiếp link trang
 sản phẩm vào tab **Nguồn hãng** để đọc tài liệu trên trang đó.
 
+<<<<<<< HEAD
 Nếu đã thiết lập `npm run dev:search` trong MIP, thêm
 `MIP_SEARCH_DIR=/duong/dan/den/mip` vào `.env` của db-crawl. Khi chạy
 `./run-local.sh`, viewer sẽ dùng lại SearXNG ở cổng `8888` hoặc khởi động
@@ -144,6 +157,13 @@ cd viewer/manufacturer-browser
 npm ci
 npx playwright install --only-shell chromium
 ```
+=======
+Viewer dùng Trafilatura để trích nội dung từ HTML và dùng Crawl4AI với
+Chromium khi cần chạy JavaScript hoặc mở các mục tài liệu trên trang.
+Hai trình đọc chạy trên máy đang chạy viewer và dùng chung cho tra cứu từng
+sản phẩm và quét theo lô. `./run-local.sh` tự cài thư viện và Chromium vào
+môi trường local. Dockerfile cài chúng khi build image viewer.
+>>>>>>> minhdev
 
 ```bash
 docker compose logs -f viewer                                   # xem log

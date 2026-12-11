@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -172,25 +173,30 @@ func (scan *manufacturerScan) serveResults(w http.ResponseWriter, r *http.Reques
 }
 
 func (scan *manufacturerScan) downloadResults(w http.ResponseWriter, r *http.Request, site string, revision int64) {
-	file, err := os.CreateTemp("", "mip-manufacturer-dump-*.json")
+	file, err := os.CreateTemp("", "mip-manufacturer-*.dump.sql.gz")
 	if err != nil {
 		httpx.WriteJSON(w, http.StatusInternalServerError, source.M{"error": "Không xuất được dữ liệu tra cứu."})
 		return
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if err = scan.writeManufacturerDump(r.Context(), file, site, revision); err == nil {
+	compressed := gzip.NewWriter(file)
+	writeErr := scan.writeManufacturerDump(r.Context(), compressed, site, revision)
+	err = errors.Join(writeErr, compressed.Close())
+	if err == nil {
 		_, err = file.Seek(0, io.SeekStart)
 	}
 	if err != nil {
 		httpx.WriteJSON(w, http.StatusInternalServerError, source.M{"error": "Không xuất được dữ liệu tra cứu."})
 		return
 	}
-	filename := "nguon-hang-" + site + ".json"
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	filename := "nguon-hang-" + site + ".dump.sql.gz"
+	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	http.ServeContent(w, r, filename, time.Time{}, file)
 }
+
+var manufacturerCopyEscaper = strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r")
 
 func (scan *manufacturerScan) writeManufacturerDump(ctx context.Context, out io.Writer, site string, revision int64) error {
 	rows, err := scan.db.QueryContext(ctx, `SELECT payload, manufacturer_references_json FROM manufacturer_scan_results
@@ -199,30 +205,45 @@ func (scan *manufacturerScan) writeManufacturerDump(ctx context.Context, out io.
 		return err
 	}
 	defer rows.Close()
-	name, _ := json.Marshal(site)
-	if _, err := fmt.Fprintf(out, `{"version":1,"site":%s,"source_revision":"%d","exported_at":"%s","results":[`,
-		name, revision, time.Now().UTC().Format(time.RFC3339)); err != nil {
+	const header = `BEGIN;
+CREATE TABLE public.manufacturer_scan_results (
+    site text NOT NULL,
+    source_revision bigint NOT NULL,
+    item_id bigint NOT NULL,
+    state text NOT NULL,
+    payload jsonb NOT NULL,
+    manufacturer_references jsonb NOT NULL,
+    PRIMARY KEY (site, source_revision, item_id)
+);
+COPY public.manufacturer_scan_results (site, source_revision, item_id, state, payload, manufacturer_references) FROM stdin;
+`
+	if _, err := io.WriteString(out, header); err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(out)
-	separator := ""
 	for rows.Next() {
 		item, err := readManufacturerResultRow(rows)
 		if err != nil {
 			return err
 		}
-		if _, err := io.WriteString(out, separator); err != nil {
+		payload, err := json.Marshal(item)
+		if err != nil {
 			return err
 		}
-		if err := encoder.Encode(item); err != nil {
+		references, err := json.Marshal(item.References)
+		if err != nil {
 			return err
 		}
-		separator = ","
+		if _, err := fmt.Fprintf(out, "%s\t%d\t%d\t%s\t%s\t%s\n",
+			manufacturerCopyEscaper.Replace(site), revision, item.ID,
+			manufacturerCopyEscaper.Replace(item.State), manufacturerCopyEscaper.Replace(string(payload)),
+			manufacturerCopyEscaper.Replace(string(references))); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_, err = io.WriteString(out, "]}\n")
+	_, err = io.WriteString(out, "\\.\nCOMMIT;\n")
 	return err
 }
 

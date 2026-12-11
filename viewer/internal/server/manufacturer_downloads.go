@@ -14,7 +14,7 @@ import (
 var manufacturerDownloadSlots = make(chan struct{}, 8)
 
 func resolveManufacturerDownloads(ctx context.Context, links []manufacturerLink) []manufacturerLink {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 
 	resolved := make([]manufacturerLink, len(links))

@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 )
@@ -26,10 +25,10 @@ func TestExtractPageDocumentsFindsDistributorDownload(t *testing.T) {
 	}
 }
 
-func TestRenderDocumentPageOpensDynamicDatasheetTab(t *testing.T) {
+func TestCrawl4AIOpensDynamicDatasheetTab(t *testing.T) {
 	t.Chdir("../..")
-	if _, err := os.Stat("manufacturer-browser/node_modules/playwright/package.json"); err != nil {
-		t.Skip("Playwright dependencies are not installed")
+	if !manufacturerReaderInstalled() {
+		t.Skip("The manufacturer reader is not installed")
 	}
 	base, err := url.Parse("https://example.test/product")
 	if err != nil {
@@ -51,6 +50,27 @@ func TestRenderDocumentPageOpensDynamicDatasheetTab(t *testing.T) {
 	links := renderDocumentPage(t.Context(), base, "text/html", []byte(body)).Links
 	if len(links) != 1 || links[0].URL != "https://example.test/downloads/scope-v2.pdf" {
 		t.Fatalf("unexpected rendered documents: %+v", links)
+	}
+}
+
+func TestTrafilaturaExtractsManufacturerPreview(t *testing.T) {
+	t.Chdir("../..")
+	if !manufacturerReaderInstalled() {
+		t.Skip("The manufacturer reader is not installed")
+	}
+	const body = `<!doctype html><html><body><nav>Site navigation</nav>
+		<main><h1>Programmable power supply</h1>
+		<p>This instrument measures current and voltage and supports programmable power settings.</p>
+		<table><tr><th>Model</th><th>Output</th></tr>
+			<tr><td>AX600</td><td>600 W</td></tr></table></main>
+		<script>const invisible = 'skip script';</script></body></html>`
+	got := extractManufacturerPreview(t.Context(), []byte(body), []string{"AX600"})
+	if !strings.Contains(got, "AX600") || !strings.Contains(got, "600 W") ||
+		strings.Contains(got, "Site navigation") || strings.Contains(got, "skip script") {
+		t.Fatalf("unexpected preview %q", got)
+	}
+	if got := extractManufacturerPreview(t.Context(), []byte(body), []string{"AX700"}); got != "" {
+		t.Fatalf("preview that omits a parsed model should fall back to the original text: %q", got)
 	}
 }
 

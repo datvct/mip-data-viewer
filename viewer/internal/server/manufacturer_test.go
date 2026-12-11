@@ -4,11 +4,62 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"crawlviewer/internal/source"
 )
+
+func TestManufacturerPlusSeriesLookupAndMatching(t *testing.T) {
+	identity := manufacturerIdentity{Brand: "Acme", SKU: "AXG＋Series"}
+	if query := identity.datasheetQuery(); query != "AXG+ Series Acme datasheet" {
+		t.Fatalf("unexpected search query %q", query)
+	}
+	relevant := manufacturerSearchRelevance(identity, "https://seller.example/axg", "")
+	for _, sample := range []struct {
+		path string
+		want bool
+	}{
+		{"/products/axg-plus", true},
+		{"/products/axg%2B", true},
+		{"/products/axg", false},
+		{"/products/axg-l", false},
+	} {
+		if relevant(manufacturerLink{URL: "https://acme.example" + sample.path}) != sample.want {
+			t.Errorf("unexpected relevance for %s", sample.path)
+		}
+	}
+	if manufacturerExactCode("AXG ＋ Series", "AXG") || !manufacturerExactCode("AXG ⁺", "AXG+") {
+		t.Fatal("base and Plus models should remain distinct")
+	}
+}
+
+func TestManufacturerPublisherRootFromAssetLink(t *testing.T) {
+	roots := manufacturerAttachmentSites([]manufacturerLink{{URL: "https://api.acmepower.example/files/catalog.pdf"}},
+		"Acme", "https://seller.example/item")
+	if len(roots) != 2 || roots[0].URL != "https://acmepower.example/" {
+		t.Fatalf("expected the public website before the API host, got %+v", roots)
+	}
+}
+
+func TestManufacturerGoogleResultKeepsSourceURL(t *testing.T) {
+	const source = "https://brand.example/products/axg%2B?lang=en"
+	address, err := url.Parse("https://www.google.com/url?" + url.Values{"q": {source}}.Encode())
+	if err != nil || !googleSearchLink(address) {
+		t.Fatalf("invalid Google result fixture: %v", err)
+	}
+	target, err := googleResultTarget(address)
+	if err != nil || target.String() != source {
+		t.Fatalf("expected the source URL unchanged, got %v, %v", target, err)
+	}
+	for _, value := range []string{"https://www.google.com/search?q=axg", "http://127.0.0.1/internal"} {
+		address.RawQuery = url.Values{"q": {value}}.Encode()
+		if _, err := googleResultTarget(address); err == nil {
+			t.Fatalf("accepted %q as a source", value)
+		}
+	}
+}
 
 func TestReviewedManufacturerLinksRequireMatchingBrandAndModel(t *testing.T) {
 	identity := manufacturerIdentity{Brand: "Seikoh-Giken", SKU: "3DScope V2"}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"crawlviewer/internal/httpx"
+	"crawlviewer/internal/imageprocessor"
 	"crawlviewer/internal/source"
 
 	minio "github.com/minio/minio-go/v7"
@@ -103,8 +104,10 @@ func (service *Service) processProductImageAPI(w http.ResponseWriter, r *http.Re
 		httpx.WriteJSON(w, http.StatusBadRequest, M{"error": "Mẫu logo không hợp lệ hoặc vượt quá 512 KB."})
 		return
 	}
-	status, result := service.ProcessProduct(r.Context(), input)
-	httpx.WriteJSON(w, status, result)
+	service.imageJobs.run(w, r, imageprocessor.BackgroundTimeout, func(ctx context.Context, w http.ResponseWriter) {
+		status, result := service.ProcessProduct(ctx, input)
+		httpx.WriteJSON(w, status, result)
+	})
 }
 
 // productImageResultAPI serves saved objects to signed-in viewers, including private buckets.

@@ -9,3 +9,4 @@ viewer/crawl-viewer
 .deploy-env.lock
 
 **/node_modules
+**/.venv
