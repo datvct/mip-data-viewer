@@ -14,7 +14,7 @@ const resultStates = {
   found: { label: "Đã mở được trang", style: "accent" },
   attached: { label: "Chỉ có tài liệu đính kèm", style: "warn" },
   documents: { label: "Có tài liệu · Chưa có trang", style: "warn" },
-  page_pending: { label: "Trang chờ kiểm tra", style: "warn" },
+  page_pending: { label: "Đã lưu link trang", style: "accent" },
   missing: { label: "Chưa tìm ra", style: "" },
   retry: { label: "Cần thử lại", style: "warn" },
 };
@@ -27,6 +27,7 @@ function resultRow(item) {
   const status = resultStates[found ? "found" : collected ? "documents" : item.state] || resultStates.retry;
   const provider = manufacturerSearchProviders[item.search_provider];
   const counts = found ? `${fmt(pageCount)} trang · ${fmt(documentCount)} tài liệu${provider ? ` · ${provider}` : ""}`
+    : item.state === "page_pending" && pageCount ? `${fmt(pageCount)} link trang · ${fmt(documentCount)} tài liệu`
     : documentCount ? `${fmt(documentCount)} tài liệu` : "";
   return `<li class="scan-result">
     <div class="scan-result-image">${img(item.image)}</div>
@@ -66,6 +67,7 @@ export async function renderManufacturerScan(route) {
       <progress aria-label="Tiến độ tra cứu" max="1" value="0"></progress>
       <dl class="catalog-task-counters">
         <div><dt>Đã mở được trang</dt><dd data-found>0</dd></div>
+        <div><dt>Đã lưu link trang</dt><dd data-pending>0</dd></div>
         <div><dt>Chỉ có tài liệu</dt><dd data-attached>0</dd></div>
         <div><dt>Chưa tìm ra</dt><dd data-missing>0</dd></div>
         <div><dt>Cần thử lại</dt><dd data-failed>0</dd></div>
@@ -83,7 +85,7 @@ export async function renderManufacturerScan(route) {
             <option value="found">Đã mở được trang</option>
             <option value="attached">Chỉ có tài liệu đính kèm</option>
             <option value="documents">Có tài liệu · Chưa có trang</option>
-            <option value="page_pending">Trang chờ kiểm tra</option>
+            <option value="page_pending">Đã lưu link trang</option>
             <option value="missing">Chưa tìm ra</option>
             <option value="retry">Cần thử lại</option>
           </select>
@@ -124,7 +126,8 @@ export async function renderManufacturerScan(route) {
     el("found").textContent = fmt(job.found ?? job.verified);
     el("attached").textContent = fmt((job.attached || 0) + (job.documents_only || 0));
     el("missing").textContent = fmt(job.missing);
-    el("failed").textContent = fmt((job.retry || 0) + (job.pages_pending || 0));
+    el("pending").textContent = fmt(job.pages_pending || 0);
+    el("failed").textContent = fmt(job.retry || 0);
     el("remaining").textContent = fmt(Math.max(0, job.total - job.done));
     const progress = panel.querySelector("progress");
     progress.max = job.total || 1;

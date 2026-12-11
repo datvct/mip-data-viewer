@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -454,12 +455,23 @@ func (scan *manufacturerScan) processProduct(ctx context.Context, job manufactur
 				return result, err
 			}
 			if previous.State == "page_pending" {
-				record["manufacturer_retry_pages"] = previous.Sources
+				record["manufacturer_retry_pages"] = slices.DeleteFunc(slices.Clone(previous.Sources),
+					func(link manufacturerLink) bool { return link.Origin == "search" })
 			}
 		}
 		result = resolve(ctx, record, retry)
 	}
 	result.Documents = mergeManufacturerLinks(result.Documents, previous.Documents)
+	if previous.State == "page_pending" {
+		for _, link := range previous.Sources {
+			if link.Origin == "search" {
+				result.Sources = mergeManufacturerLinks(result.Sources, []manufacturerLink{link})
+			}
+		}
+		if len(result.Sources) > 0 && result.State != "collected" && result.State != "verified" {
+			result.State, result.Issue = "page_pending", manufacturerSearchLinksSaved
+		}
+	}
 	result.requirePage()
 	if len(result.Sources) == 0 && len(result.Documents) > 0 && result.State != "attached" && result.State != "documents" {
 		result.State = "documents"
@@ -487,7 +499,7 @@ func (scan *manufacturerScan) processProduct(ctx context.Context, job manufactur
 	_, err = scan.db.ExecContext(ctx, `INSERT INTO manufacturer_scan_results (site,revision,item_id,state,pass,payload,manufacturer_references_json)
 		VALUES (?,?,?,?,?,?,?) ON CONFLICT(site,revision,item_id) DO UPDATE SET
 		state=excluded.state,pass=excluded.pass,payload=excluded.payload,
-		manufacturer_references_json=CASE WHEN excluded.state IN ('collected','verified','attached','documents')
+		manufacturer_references_json=CASE WHEN excluded.state IN ('collected','verified','attached','documents','page_pending')
 			THEN excluded.manufacturer_references_json ELSE manufacturer_scan_results.manufacturer_references_json END
 		WHERE manufacturer_scan_results.state IN `+manufacturerRetryStates,
 		job.Site, job.Revision, item.ID, result.State, job.Pass, payload, references)

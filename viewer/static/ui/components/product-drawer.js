@@ -35,7 +35,7 @@ function manufacturerLookup(product) {
       <h4>Xem nội dung nguồn</h4>
       <div data-manufacturer-preview aria-live="polite"></div>
     </section>
-    <h4>Trang web đã mở được</h4>
+    <h4>Liên kết trang đã lưu</h4>
     <div data-manufacturer-references aria-live="polite"></div>
     <div data-manufacturer-web-documents></div>
     ${sources.length ? `<h4>Nguồn hãng đã đối chiếu</h4><ul class="docs">${researchLinks(sources, true)}</ul>` : ""}
@@ -125,8 +125,8 @@ function mountManufacturerLookup(panel, markup, item) {
     button.disabled = Boolean(search?.pending || reading?.pending);
     form.querySelector("button").disabled = button.disabled;
     preview.innerHTML = manufacturerPreview(reading || (search?.lookup_state === "collected" ? search : null));
-    references.innerHTML = pageLinks.length && savedState !== "page_pending"
-      ? `<ul class="docs">${researchLinks(pageLinks, true)}</ul>`
+    references.innerHTML = pageLinks.length
+      ? `${savedState === "page_pending" ? '<p class="muted">Đã lưu liên kết. Bạn có thể mở trang hoặc chọn Đọc nội dung.</p>' : ""}<ul class="docs">${researchLinks(pageLinks, true)}</ul>`
       : '<p class="muted">Chưa mở được trang web liên quan.</p>';
     webDocuments.innerHTML = documentLinksFromWeb.length
       ? `<h4>Tài liệu tìm được trên web</h4><ul class="docs">${researchLinks(documentLinksFromWeb)}</ul>`

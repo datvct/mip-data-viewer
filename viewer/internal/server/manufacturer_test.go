@@ -77,16 +77,16 @@ func TestSearchManufacturerCallsSearXNG(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		values := r.URL.Query()
 		if r.Method != "GET" || r.URL.Path != "/search" || values.Get("q") != query ||
-			values.Get("format") != "json" || values.Get("engines") != "google,bing,duckduckgo" ||
+			values.Get("format") != "json" || values.Get("engines") != "google,bing" ||
 			values.Get("language") != "all" {
 			http.Error(w, "unexpected query", http.StatusBadRequest)
 			return
 		}
-		_, _ = w.Write([]byte(`{"results":[{"url":"https://example.org/datasheet.pdf"}]}`))
+		_, _ = w.Write([]byte(`{"results":[{"url":"https://example.org/datasheet.pdf"}],"unresponsive_engines":[["google","CAPTCHA"]]}`))
 	}))
 	defer server.Close()
 	t.Setenv("SEARXNG_URL", server.URL)
-	got, err := newManufacturerResolver(t.Context()).search(t.Context(), query, "google,bing,duckduckgo", "all")
+	got, err := newManufacturerResolver(t.Context()).search(t.Context(), query, manufacturerPrimarySearchEngines, "all")
 	if err != nil || len(got) != 1 || got[0].Title != "example.org" {
 		t.Fatalf("got %+v; error %v", got, err)
 	}

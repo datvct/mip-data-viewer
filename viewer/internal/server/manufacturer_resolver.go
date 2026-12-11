@@ -319,7 +319,6 @@ func (resolver *manufacturerResolver) findEvidence(ctx context.Context, item sou
 	}
 	var issues error
 	successful := false
-	const engines = "google,bing,duckduckgo"
 	type searchQuery struct{ query, engines, language string }
 	exact := model + " " + brand
 	var queries []searchQuery
@@ -329,13 +328,13 @@ func (resolver *manufacturerResolver) findEvidence(ctx context.Context, item sou
 		if terms == "" || len(strings.Fields(terms)) > 7 || strings.IndexFunc(terms, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
 			terms = "specifications"
 		}
-		queries = append(queries, searchQuery{brand + " " + series + " Series " + terms, engines, "all"})
+		queries = append(queries, searchQuery{brand + " " + series + " Series " + terms, manufacturerPrimarySearchEngines, "all"})
 	}
 	queries = append(queries,
-		searchQuery{exact + " datasheet", engines, "all"},
-		searchQuery{exact + " datasheet", engines, "en-US"},
-		searchQuery{exact, engines, "all"},
-		searchQuery{brand + " " + model + " official product", engines, "en-US"})
+		searchQuery{exact + " datasheet", manufacturerPrimarySearchEngines, "all"},
+		searchQuery{exact + " datasheet", manufacturerPrimarySearchEngines, "en-US"},
+		searchQuery{exact, manufacturerPrimarySearchEngines, "all"},
+		searchQuery{brand + " " + model + " official product", manufacturerPrimarySearchEngines, "en-US"})
 	if deep {
 		queries = append(queries, searchQuery{exact + " filetype:pdf", "bing,brave", "all"})
 	}
@@ -658,6 +657,8 @@ func manufacturerPDFEvidence(text, model string) bool {
 	}
 	return false
 }
+
+const manufacturerPrimarySearchEngines = "google,bing"
 
 func (resolver *manufacturerResolver) search(ctx context.Context, query, engines, language string) ([]manufacturerLink, error) {
 	base := strings.TrimSpace(os.Getenv("SEARXNG_URL"))

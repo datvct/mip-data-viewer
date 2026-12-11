@@ -97,6 +97,11 @@ func (scan *manufacturerScan) saveDetailResult(ctx context.Context, item source.
 		}
 		if saved.State != "page_pending" || len(result.Sources) == 0 {
 			result.Sources = mergeManufacturerLinks(saved.Sources, result.Sources)
+		} else {
+			indexed := slices.DeleteFunc(slices.Clone(saved.Sources), func(link manufacturerLink) bool {
+				return link.Origin != "search"
+			})
+			result.Sources = mergeManufacturerLinks(result.Sources, indexed)
 		}
 		result.Documents = mergeManufacturerLinks(result.Documents, saved.Documents)
 		if saved.State == "page_pending" && len(result.Sources) > 0 && result.State != "collected" ||

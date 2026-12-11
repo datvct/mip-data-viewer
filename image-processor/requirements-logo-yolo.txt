@@ -1,2 +1,0 @@
--r requirements-lama.txt
-ultralytics==8.4.80

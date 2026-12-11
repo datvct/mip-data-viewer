@@ -6,7 +6,6 @@ import logging
 import os
 from contextvars import ContextVar
 from functools import lru_cache
-from pathlib import Path
 from urllib.request import Request, urlopen
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -915,19 +914,13 @@ def retry_edge_residue(image, original_mask, original=None):
     return None
 
 
-def retry_stamp_residue(image, stamp, *, dark_surface_only=False):
+def retry_stamp_residue(image, stamp):
     """Repair the matched strokes without filling the whole review rectangle."""
     left, top, right, bottom = stamp.bounds
     shape = stamp.shape
-    threshold = 0.20 if dark_surface_only else 0.35
-    strokes = cv2.resize(shape, (right - left, bottom - top)) > threshold
+    strokes = cv2.resize(shape, (right - left, bottom - top)) > .35
     kernel = np.ones((3, 3), dtype=np.uint8)
     repair = cv2.dilate(strokes.astype(np.uint8), kernel)
-    if dark_surface_only:
-        surface = image[top:bottom, left:right]
-        # Keep light labels and the edges of controls outside this second pass.
-        dark_surface = cv2.erode((surface.max(axis=2) < 82).astype(np.uint8), kernel)
-        repair &= dark_surface
     if not repair.any():
         return None
     mask = np.zeros(image.shape[:2], dtype=np.uint8)
@@ -1030,41 +1023,6 @@ def mark_template_residue(review, preview, template, scale):
         scores[max(0, y - h // 2):y + h // 2 + 1, max(0, x - w // 2):x + w // 2 + 1] = -1
 
 
-@lru_cache(maxsize=1)
-def logo_detector():
-    model_path = Path(os.environ.get(
-        "LOGO_YOLO_MODEL", "~/.cache/mip-image-processor/logo-yolo11x.pt",
-    )).expanduser()
-    if not model_path.is_file():
-        raise FileNotFoundError("Thiếu model YOLO11x.")
-
-    import torch
-    from ultralytics import YOLO
-
-    torch.set_num_threads(2)
-    return YOLO(str(model_path), task="detect")
-
-
-def detect_logo_mask(image):
-    result = logo_detector().predict(
-        image, device="cpu", imgsz=1024, conf=0.25, iou=0.5, verbose=False,
-    )[0]
-    height, width = image.shape[:2]
-    padding = max(2, round(min(height, width) * 0.01))
-    mask = np.zeros((height, width), dtype=np.uint8)
-    for left, top, right, bottom in result.boxes.xyxy.round().int().tolist():
-        bounds = np.s_[max(0, top - padding):min(height, bottom + padding),
-                       max(0, left - padding):min(width, right + padding)]
-        patch = image[bounds]
-        if (patch.size and bottom - top <= .08 * height and right - left <= .18 * width
-                and np.mean(patch.max(axis=2) < 105) >= .70
-                and np.mean(np.ptp(patch, axis=2) > 45) < .02):
-            # Small, neutral lettering in a dark bezel is usually printed on the device.
-            continue
-        mask[bounds] = 255
-    return mask
-
-
 def remove_watermark(image, template, engine="opencv", brush_mask=None):
     automatic = template is None and brush_mask is None
     promotion = corner_promotion_mask(image) if automatic else None
@@ -1083,7 +1041,6 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
             promotion_overlap = (nearby != 0) & (overlapping == 0) & (gray < 220)
             image = restore_masked(image, overlapping, "opencv")
         record_engine("opencv")
-    use_yolo = engine == "logo-yolo"
     banner = translucent_footer_banner(image) if automatic else None
     if brush_mask is not None:
         height, width = image.shape[:2]
@@ -1097,23 +1054,13 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
             raise ValueError("Tô lên phần watermark còn sót.")
     elif template is not None:
         mask = template_mask(image, template)
-    elif use_yolo:
-        detected = detect_logo_mask(image)
-        edges = edge_watermark_mask(image, require_margin=banner is not None)
-        if edges is not None:
-            detected |= edges
-        mask = detected if detected.any() else None
     else:
         # A clipped shape elsewhere in the photo may be a sign or part of a device.
         mask = edge_watermark_mask(image, require_margin=banner is not None)
 
-    if use_yolo:
-        record_engine(engine)
-        engine = "lama"
-
     if mask is None:
         restored = image.copy()
-    elif automatic and not use_yolo:
+    elif automatic:
         restored = restore_flat_edges(image, mask, engine)
     else:
         restored = restore_masked(image, mask, engine)
@@ -1164,33 +1111,25 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
     if tiled is not None:
         restored, tiled_residue = retry_tiled_light_residue(restored, *tiled)
     saturated_review = False
-    if stamp is not None and stamp.pale_only and (use_yolo or engine in ("hybrid", "lama")):
+    if stamp is not None and stamp.pale_only and engine in ("hybrid", "lama"):
         restored, saturated_review = repair_stamp_on_saturated_pixels(restored, image, stamp)
     review, has_edge_residue = review_watermark_mask(
         restored, template, stamp, require_margin=banner is not None, original=image,
     )
     colored_review = stamp is not None and stamp.colored_surface
-    if stamp is not None and not stamp.dark_only and (use_yolo or engine == "hybrid"):
-        for dark_surface_only in ((True, False) if use_yolo else (False,)):
-            if colored_review and dark_surface_only:
-                continue
-            if not (dark_surface_only or colored_review or has_stamp_residue(restored, stamp, image)):
-                break
-            candidate = retry_stamp_residue(restored, stamp, dark_surface_only=dark_surface_only)
-            if candidate is None:
-                continue
-            if has_stamp_residue(candidate, stamp, image):
+    if stamp is not None and not stamp.dark_only and engine == "hybrid":
+        if colored_review or has_stamp_residue(restored, stamp, image):
+            candidate = retry_stamp_residue(restored, stamp)
+            if candidate is not None:
                 before = stamp_blue_trace(restored, image, stamp)
                 after = stamp_blue_trace(candidate, image, stamp)
-                if before < 4 or after > .55 * before:
-                    continue
-            followup, followup_edge = review_watermark_mask(
-                candidate, template, stamp, require_margin=banner is not None, original=image,
-            )
-            if not np.any((followup != 0) & (review == 0)):
-                restored, review, has_edge_residue = candidate, followup, followup_edge
-                colored_review = False
-                break
+                if not has_stamp_residue(candidate, stamp, image) or (before >= 4 and after <= .55 * before):
+                    followup, followup_edge = review_watermark_mask(
+                        candidate, template, stamp, require_margin=banner is not None, original=image,
+                    )
+                    if not np.any((followup != 0) & (review == 0)):
+                        restored, review, has_edge_residue = candidate, followup, followup_edge
+                        colored_review = False
     if automatic and mask is not None and has_edge_residue:
         candidate = retry_edge_residue(restored, mask, image)
         if candidate is not None:
@@ -1201,7 +1140,7 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
                 (followup != 0) & (review == 0)
             ):
                 restored, review = candidate, followup
-    if stamp is not None and not stamp.dark_only and (use_yolo or engine == "hybrid"):
+    if stamp is not None and not stamp.dark_only and engine == "hybrid":
         echo = dark_stamp_echo_mask(restored, image, stamp)
         echo_to_review = echo
         for _ in range(2):
@@ -1301,7 +1240,7 @@ class Handler(BaseHTTPRequestHandler):
                 regions, status = verify_watermark_output(original, decode(payload["result"]))
                 return self.reply(200, review=regions, review_status=status)
             engine = payload.get("engine", "opencv")
-            if engine not in ("opencv", "lama", "iopaint", "hybrid", "logo-yolo"):
+            if engine not in ("opencv", "lama", "iopaint", "hybrid"):
                 raise ValueError("Công cụ xử lý ảnh không hợp lệ.")
             template = decode(payload["template"]) if payload.get("template") else None
             brush = decode(payload["mask"], cv2.IMREAD_GRAYSCALE) if payload.get("mask") else None
@@ -1327,9 +1266,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             self.log_error("Image backend failed: %s", type(error).__name__)
             return self.reply(503, json.dumps({
-                "error": "Logo Removal chưa sẵn sàng. Kiểm tra Ultralytics, model YOLO11x và LaMa cục bộ."
-                if engine == "logo-yolo"
-                else "Công cụ chỉnh ảnh chưa sẵn sàng. Kiểm tra Simple LaMa hoặc IOPaint."
+                "error": "Công cụ chỉnh ảnh chưa sẵn sàng. Kiểm tra Simple LaMa hoặc IOPaint."
             }).encode())
         finally:
             processing_engines.reset(used_token)

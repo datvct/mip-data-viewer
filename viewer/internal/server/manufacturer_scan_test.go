@@ -812,6 +812,49 @@ func TestManufacturerScanRequiresExactVariantAndOfficialSource(t *testing.T) {
 	}
 }
 
+func TestManufacturerSavesSearchLinksWithoutRequestingPublisherPage(t *testing.T) {
+	const site = "dealer.example"
+	const page = "https://acme.example/products/ax-101"
+	const document = "https://acme.example/files/ax-101.pdf"
+	scan := newManufacturerScanFixture(t, site, 1)
+	_, revision, _ := scan.store.Path(site)
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []manufacturerLink{
+			{URL: "https://unknown.example/ax-101", Title: "AX-101 on another site"},
+			{URL: "https://acme.example/products/ax-101-a", Title: "Acme AX-101-A"},
+			{URL: page, Title: "Acme AX-101"},
+			{URL: document, Title: "AX-101 datasheet"},
+		}})
+	}))
+	defer search.Close()
+	t.Setenv("SEARXNG_URL", search.URL)
+	t.Setenv("OPENSERP_URL", "")
+	t.Setenv("SERPER_API_KEY", "")
+	oldClient := documentPageClient
+	documentPageClient = &http.Client{Transport: manufacturerDownloadTestTransport(func(request *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected page request: %s", request.URL)
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("CAPTCHA"))}, nil
+	})}
+	t.Cleanup(func() { documentPageClient = oldClient })
+
+	for _, pass := range []string{"initial", "retry"} {
+		t.Run(pass, func(t *testing.T) {
+			resolver := newManufacturerResolver(t.Context())
+			resolver.batch = true
+			job := manufacturerScanJob{Site: site, Revision: revision.UnixNano(), PassKind: pass}
+			item := manufacturerScanItem{ID: 1, URL: "https://" + site + "/AX-101"}
+			if _, err := scan.processProduct(t.Context(), job, item, resolver.crawl); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := scan.savedResult(t.Context(), site, job.Revision, item.ID)
+			if err != nil || saved.State != "page_pending" || len(saved.Sources) != 1 ||
+				saved.Sources[0].URL != page || len(saved.Documents) != 1 || saved.Documents[0].URL != document {
+				t.Fatalf("unexpected saved search results: %+v, %v", saved, err)
+			}
+		})
+	}
+}
+
 func newManufacturerScanFixture(t *testing.T, site string, count int) *manufacturerScan {
 	t.Helper()
 	dir := t.TempDir()
