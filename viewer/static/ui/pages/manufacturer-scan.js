@@ -56,7 +56,7 @@ export async function renderManufacturerScan(route) {
       </div>
       <div class="catalog-toolbar scan-secondary">
         <a class="btn" data-products hidden>Xem sản phẩm</a>
-        <a class="btn" data-dump download hidden>Tải file dump JSON</a>
+        <a class="btn" data-dump download hidden>Tải dump SQL (.gz)</a>
         <button class="btn danger" type="button" data-reset disabled>Xóa kết quả tra cứu</button>
       </div>
     </header>

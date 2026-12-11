@@ -2,11 +2,13 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -97,31 +99,64 @@ func TestManufacturerScanFastAndRetry(t *testing.T) {
 
 func assertManufacturerDump(t *testing.T, scan *manufacturerScan, site string) {
 	t.Helper()
-	mux := http.NewServeMux()
-	scan.register(mux, func(*http.Request) bool { return true })
-	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/manufacturer/batch?site="+site+"&dump=1", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Disposition"), "nguon-hang-"+site+".json") {
-		t.Fatalf("unexpected download: %d %q", response.Code, response.Header().Get("Content-Disposition"))
+	results := readManufacturerSQLDump(t, scan, site)
+	if len(results) != 9 {
+		t.Fatalf("exported %d rows, expected 9", len(results))
 	}
-	var dump struct {
-		Version  int                      `json:"version"`
-		Site     string                   `json:"site"`
-		Revision string                   `json:"source_revision"`
-		Results  []manufacturerScanResult `json:"results"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &dump); err != nil || dump.Version != 1 || dump.Site != site || dump.Revision == "" || len(dump.Results) != 9 {
-		t.Fatalf("unexpected JSON dump: %+v %v", dump, err)
-	}
-	first := dump.Results[0]
+	first := results[0]
 	if len(first.References) != 2 || first.References[0].Kind != "page" || first.References[1].Content != "AX-100" ||
 		len(first.Documents) != 1 || first.ID != 1 {
 		t.Fatalf("verified references were not exported: %+v", first)
 	}
-	missing := dump.Results[1]
+	missing := results[1]
 	if missing.State != "missing" || missing.References == nil || len(missing.References) != 0 {
 		t.Fatalf("unverified item received references or an absent field: %+v", missing)
 	}
+}
+
+func readManufacturerSQLDump(t *testing.T, scan *manufacturerScan, site string) []manufacturerScanResult {
+	t.Helper()
+	mux := http.NewServeMux()
+	scan.register(mux, func(*http.Request) bool { return true })
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/manufacturer/batch?site="+site+"&dump=1", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/gzip" ||
+		!strings.Contains(response.Header().Get("Content-Disposition"), "nguon-hang-"+site+".dump.sql.gz") {
+		t.Fatalf("unexpected download: %d %q", response.Code, response.Header().Get("Content-Disposition"))
+	}
+	compressed, err := gzip.NewReader(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer compressed.Close()
+	body, err := io.ReadAll(compressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, found := strings.Cut(string(body), "FROM stdin;\n")
+	rows, _, closed := strings.Cut(table, "\\.\nCOMMIT;\n")
+	lines := strings.Split(strings.TrimSuffix(rows, "\n"), "\n")
+	if !found || !closed {
+		t.Fatalf("unexpected SQL dump: %s", body)
+	}
+	copyDecoder := strings.NewReplacer("\\\\", "\\", "\\n", "\n", "\\r", "\r", "\\t", "\t")
+	results := make([]manufacturerScanResult, 0, len(lines))
+	for _, row := range lines {
+		fields := strings.Split(row, "\t")
+		if len(fields) != 6 || fields[0] != site || fields[1] == "" {
+			t.Fatalf("unexpected SQL row: %q", row)
+		}
+		var item manufacturerScanResult
+		if err := json.Unmarshal([]byte(copyDecoder.Replace(fields[4])), &item); err != nil {
+			t.Fatal(err)
+		}
+		var refs []manufacturerLink
+		if err := json.Unmarshal([]byte(copyDecoder.Replace(fields[5])), &refs); err != nil || len(refs) != len(item.References) {
+			t.Fatalf("unexpected reference column: %s (%v)", fields[5], err)
+		}
+		results = append(results, item)
+	}
+	return results
 }
 
 func TestManufacturerReferencesMigrationPreservesVerifiedLinks(t *testing.T) {
@@ -266,13 +301,9 @@ func TestManufacturerDetailSharesCollectedReferencesWithBatch(t *testing.T) {
 	if err != nil || state.Done != 1 || state.Found != 1 || state.Verified != 0 {
 		t.Fatalf("missing shared progress: %+v %v", state, err)
 	}
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/manufacturer/batch?site="+site+"&dump=1", nil)
-	scan.serveResults(response, request, site)
-	var dump struct{ Results []manufacturerScanResult }
-	err = json.Unmarshal(response.Body.Bytes(), &dump)
-	if err != nil || len(dump.Results) != 1 || len(dump.Results[0].References) != 2 || dump.Results[0].References[1].URL != official {
-		t.Fatalf("detail verification missing from dump: %s (%v)", response.Body.String(), err)
+	results := readManufacturerSQLDump(t, scan, site)
+	if len(results) != 1 || len(results[0].References) != 2 || results[0].References[1].URL != official {
+		t.Fatalf("detail verification missing from dump: %+v", results)
 	}
 }
 
