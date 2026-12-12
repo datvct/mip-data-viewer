@@ -730,6 +730,13 @@ def restore_dark_stamp_surface(result, original, opacity, color, border):
     adjustment = (backdrop.astype(np.float32) - luminance) * flat
     result[:] = np.clip(np.rint(result + adjustment[:, :, None]), 0, 255).astype(np.uint8)
 
+    # Reduce faint JPEG outlines inside the matched strokes on matte plastic.
+    # Preserve relief lettering by excluding sharp edges and deep shadows.
+    smooth = cv2.bilateralFilter(result, 17, 15, 6)
+    matte = (support != 0) & (border == 0) & (local_range < 14)
+    matte &= (luminance > 20) & (luminance < 95) & (np.ptp(result, axis=2) < 16)
+    result[matte] = smooth[matte]
+
 
 def remove_pale_fringe(pixels, original, stroke):
     """Neutralize pale cyan at the matched edge while retaining saturated colors."""

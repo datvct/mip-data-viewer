@@ -91,6 +91,8 @@ def change_background(image, background, engine="opencv", region=None):
             opacity = clipped
     elif engine == "withoutbg" and region is None:
         opacity = recover_package(color, withoutbg_alpha(color))
+        opacity = recover_front_panel(color, opacity)
+        opacity = recover_attached_cables(color, opacity)
         if not np.any(opacity > 127):
             raise ValueError("withoutBG chưa nhận diện được sản phẩm trong ảnh.")
     else:
@@ -310,3 +312,101 @@ def recover_package(color, opacity):
         return opacity
     distance = np.minimum(distance, np.arange(height)[:, None] - slope*x - intercept)
     return np.clip((distance + 1) * 255, 0, 255).astype(np.uint8)
+
+
+def recover_front_panel(color, opacity):
+    """Bridge missing panel sections only above a visible shared bottom edge."""
+    h, w = opacity.shape
+    if min(h, w) < 160:
+        return opacity
+    solid = opacity > 200
+    bottom = h - 1 - np.argmax(solid[::-1], axis=0)
+    bottom[~solid.any(axis=0)] = 0
+    radius = max(2, round(h * .004))
+    counts = np.bincount(bottom, minlength=h)
+    support = np.convolve(counts, np.ones(2 * radius + 1), mode="same")
+    support[:int(h * .55)] = 0
+    support[-2 * radius:] = 0
+    base = int(support.argmax())
+    if support[base] < .24 * w:
+        return opacity
+
+    # Require an intact roof and solid side supports around the gap.
+    start = max(0, base - round(h * .25))
+    band = solid[start:base-radius]
+    supports = np.flatnonzero(band.mean(axis=0) > .85)
+    if not supports.size or np.ptp(supports) < .38 * w:
+        return opacity
+    left, right = supports[0], supports[-1] + 1
+    roofs = np.flatnonzero(band[:, left:right].mean(axis=1) > .96)
+    if not roofs.size:
+        return opacity
+    top = start + roofs[-1]
+    if base - top < .04 * h:
+        return opacity
+
+    # A real gap between legs lacks the continuous shadow of a bottom lip.
+    gray = cv2.cvtColor(color, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    offsets = np.arange(base-radius, base+radius+1)
+    drop = gray[offsets-radius] - gray[offsets+radius]
+    if (drop.max(axis=0)[left:right] > 25).mean() < .45:
+        return opacity
+    result = opacity.copy()
+    partial = solid[top:base-radius].mean(axis=0) < .93
+    partial[:left] = partial[right:] = False
+    _, _, stats, _ = cv2.connectedComponentsWithStats(
+        partial[None].astype(np.uint8))
+    for x, _, width, _, _ in stats[1:]:
+        if not .04*w <= width <= .32*w:
+            continue
+        cols = slice(x, x+width)
+        scores = (drop[:, cols] > 25).mean(axis=1)
+        if scores.max() < .72:
+            continue
+        edge = int(np.median(offsets[scores >= .9 * scores.max()]))
+        pad = max(2, round(.018 * w))
+        span = slice(max(left, x-pad), min(right, x+width+pad))
+        full = np.flatnonzero(solid[start:top+1, span].all(axis=1))
+        ceiling = start + full[-1] if full.size else top
+        result[ceiling:edge, span] = 255
+    return result
+
+
+def recover_attached_cables(color, opacity):
+    """Keep colored wires exiting a notch in an otherwise level machine base."""
+    height, width = opacity.shape
+    solid = opacity > 127
+    base = height - 1 - np.argmax(solid[::-1], axis=0)
+    base[~solid.any(axis=0)] = 0
+    if np.max(base) < .75 * height:
+        return opacity
+    sat = cv2.cvtColor(color, cv2.COLOR_BGR2HSV)[:, :, 1]
+    limit = int(height * .7)
+    strands = (sat[limit:] > 100) & ~solid[limit:]
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(strands.astype(np.uint8))
+    result = opacity.copy()
+    pad = max(3, width // 55)
+    for i, (x, y, w, h, n) in enumerate(stats[1:], 1):
+        if not (.04*width < w < .28*width and .035*height < h < .2*height):
+            continue
+        if x < pad or x+w+pad >= width or n > .65*w*h:
+            continue
+        part = labels[y:y+h, x:x+w] == i
+        ys, xs = np.nonzero(part)
+        contact = abs(ys + limit + y - base[xs+x]) < max(3, height//140)
+        touching = np.unique(xs[contact]) + x
+        if touching.size < .3*w:
+            continue
+        first, last = touching[0], touching[-1]
+        sides = [np.max(base[first-pad:first]), np.max(base[last:last+pad])]
+        if abs(sides[0]-sides[1]) > .025*height:
+            continue
+        line = int(min(sides))
+        if not limit+y+.012*height < line < limit+y+h:
+            continue
+        # Fill only the indentation above the baseline, following wires below.
+        cols = np.arange(first, last+1)
+        cols = cols[base[cols] >= limit+y-pad]
+        result[limit+y-pad:line, cols] = 255
+        result[limit+y:limit+y+h, x:x+w][part] = 255
+    return result

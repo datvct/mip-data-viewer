@@ -18,7 +18,7 @@ import numpy as np
 from background import BackgroundEngineError, change_background
 from image_review import check_faint_text, compare_images
 from contact_overlay import (
-    recover_footer_silhouette,
+    matching_footer_logos, recover_footer_silhouette, preserve_strip_details,
     blue_corner_url_mask, footer_banner_mask, footer_text_residue, footer_tile_residue, guide_flat_footer_surface,
     has_aligned_glyphs, inset_contact_strip_mask, repair_translucent_footer, restore_translucent_strip, stripe_has_text,
     translucent_footer_banner,
@@ -629,6 +629,9 @@ def remove_framed_corner_badges(image, engine):
         rows = slice(y, y + h)
         cols = slice(x, x + w)
         top_light = light[y - padding:y, cols].mean(axis=1)
+        # JPEG color bleed from a thin frame can tint the last white row.
+        if image[y-1, cols].min() >= 220 and top_light[-1] >= .7:
+            top_light[-1] = 1
         top_obstructions = np.flatnonzero(top_light < 0.90)
         top_padding = padding
         if top_obstructions.size:
@@ -1220,9 +1223,18 @@ def process_watermark(image, template, engine, brush_mask, detections):
                 repair_translucent_footer(restored, banner)
                 record_engine("opencv")
             elif engine == "hybrid":
+                logos = matching_footer_logos(original, banner)
+                if logos is not None:
+                    clean = cv2.inpaint(restored, logos, 5, cv2.INPAINT_NS)
+                    candidate = restore_masked(clean, logos, engine)
+                    agree = cv2.absdiff(candidate, clean).max(axis=2) < 15
+                    if agree[logos != 0].mean() > .98:
+                        clean[agree] = candidate[agree]
+                    restored = clean
                 previous = restored
                 restored = restore_footer_hybrid(previous, banner, detections)
                 recover_footer_silhouette(previous, restored, banner)
+                preserve_strip_details(original, restored, banner)
             else:
                 restored = restore_masked(restored, footer_mask(image, [banner]), engine)
             border_overlays = True

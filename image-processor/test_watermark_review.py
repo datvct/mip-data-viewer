@@ -274,6 +274,18 @@ class WatermarkReviewTests(unittest.TestCase):
         restore.assert_called_once()
         np.testing.assert_array_equal(image[168:400, 350:519], 85)
 
+    def test_badge_with_compressed_top_fringe_near_dark_device(self):
+        image = np.full((600, 600, 3), 255, dtype=np.uint8)
+        image[143:350, 150:466] = 35
+        image[85, 482:504] = (224, 248, 255)
+        cv2.rectangle(image, (470, 86), (569, 150), (0, 110, 245), 1)
+        image[123:151, 470:570] = (0, 110, 245)
+        image[130:144, 494:541] = 255
+        result, removed = server.remove_framed_corner_badges(image, "opencv")
+        self.assertTrue(removed)
+        self.assertTrue((result[85:151, 470:570] == 255).all())
+        self.assertTrue((result[143:350, 150:466] == 35).all())
+
     def test_corner_badge_with_short_colored_band_and_light_lettering(self):
         image = np.full((600, 600, 3), 255, dtype=np.uint8)
         orange = (15, 115, 245)

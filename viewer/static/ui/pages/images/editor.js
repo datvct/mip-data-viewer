@@ -45,6 +45,38 @@ export function mountImageEditor($, {
   let recommended;
   const brushApply = $("brush-apply");
   const backgroundBrush = $("background-brush-toggle");
+  const effect = $("brush-effect");
+  const maskView = $("mask-view");
+  const dialog = $("mask-dialog");
+  $("mask-close").onclick = () => dialog.close();
+  dialog.onclose = () => { $("mask-preview").width = 0; };
+  maskView.onclick = async () => {
+    const current = backgroundResult;
+    if (current?.background !== "transparent") return;
+    try {
+      const { image } = await cropImage(current.image, cropRegion);
+      const bitmap = await createImageBitmap(image);
+      try {
+        if (current !== backgroundResult || isDisposed()) return;
+        const canvas = $("mask-preview");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        ctx.globalCompositeOperation = "source-in";
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        dialog.showModal();
+      } finally {
+        bitmap.close();
+      }
+    } catch (error) {
+      singleStatus.textContent = error.message;
+    }
+  };
   const brushSize = $("background-brush-size");
   const review = $("review-regions");
   const reviewToggle = $("review-toggle");
@@ -301,7 +333,7 @@ export function mountImageEditor($, {
           : "Đang tách nền… Nếu dùng withoutBG, lần đầu có thể lâu hơn để nạp mô hình.";
         const background = operation.value === "combined" ? combinedBackground.value : operation.value;
         result = await processBackground(working, background, backgroundEngine.value);
-        backgroundResult = { image: result, background, brand };
+        backgroundResult = { image: result, background, brand, source: working };
         const suffix = background === "transparent" ? "trong suốt" : "trắng";
         singleStatus.textContent = `Đã tách nền ${suffix}.${feedback ? ` ${feedback}` : ""}`;
         $("result-frame").classList.toggle("is-transparent", background === "transparent");
@@ -414,6 +446,7 @@ export function mountImageEditor($, {
     keep.setActive(false);
     const wasActive = brushMode === "background";
     stopBrush();
+    effect.value = "erase";
     if (wasActive || !backgroundResult) return;
     crop.setActive(false);
     const current = backgroundResult;
@@ -424,6 +457,14 @@ export function mountImageEditor($, {
     $("background-brush-size-control").hidden = false;
     singleStatus.textContent = "Tô trên ảnh kết quả. Vùng tô sẽ được xóa khi thả cọ.";
   });
+
+  effect.onchange = () => {
+    const restore = effect.value === "restore";
+    backgroundBrush.textContent = "Xong";
+    singleStatus.textContent = restore
+      ? "Tô vùng bị mất để lấy lại chi tiết trước khi tách nền."
+      : "Tô vùng nền cần xóa.";
+  };
 
   let previousPoint;
   function paint(event, first) {
@@ -471,12 +512,14 @@ export function mountImageEditor($, {
     }
     setBusy(true);
     try {
-      const image = await eraseBackgroundStroke(current.image, brush, current.background, cropRegion);
+      const restore = effect.value === "restore";
+      const image = await eraseBackgroundStroke(current.image, brush,
+        current.background, cropRegion, restore ? current.source : undefined);
       const branded = await applyBrand(image, current.brand);
       await publishResult(branded, cropRegion);
       baseResult = image;
       backgroundResult = { ...current, image };
-      singleStatus.textContent = "Đã xóa vùng vừa tô. Bạn có thể tô tiếp hoặc tải ảnh.";
+      singleStatus.textContent = restore ? "Đã khôi phục vùng vừa tô." : "Đã xóa vùng vừa tô. Bạn có thể tô tiếp hoặc tải ảnh.";
     } catch (error) {
       singleStatus.textContent = error.message;
     } finally {
@@ -904,7 +947,7 @@ export function mountImageEditor($, {
         [region.left, region.top, region.right, region.bottom]);
       const output = await applyBrand(image, brand);
       await publishResult(output);
-      backgroundResult = { image, background, brand };
+      backgroundResult = { image, background, brand, source };
       baseResult = image;
       resultBrand = brand;
       $("result-frame").classList.toggle("is-transparent", background === "transparent");
@@ -919,6 +962,8 @@ export function mountImageEditor($, {
   function updateButtons() {
     $("reprocess").disabled = !original;
     brushToggle.disabled = !original;
+    maskView.hidden = !result || backgroundResult?.background !== "transparent";
+    maskView.disabled = isBusy();
     backgroundBrush.disabled = !backgroundResult || !result;
     $("crop-start").disabled = !fullResult;
     $("crop-apply").disabled = !crop.selection;

@@ -258,12 +258,22 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
       <button id="reprocess" type="button" disabled>Xử lý lại ảnh</button>
       <button id="brush-toggle" type="button" disabled>Tô vùng còn sót</button>
       <button id="background-brush-toggle" type="button" aria-pressed="false" hidden disabled>Cọ xóa nền</button>
+      <button id="mask-view" type="button" hidden>Xem vùng giữ / xóa</button>
+      <dialog id="mask-dialog" aria-label="Mặt nạ tách nền">
+        <strong>Trắng giữ lại · Đen xóa · Xám giữ một phần</strong>
+        <canvas id="mask-preview" style="display:block;max-width:80vw;max-height:65vh;margin:12px auto"></canvas>
+        <button type="button" id="mask-close">Đóng</button>
+      </dialog>
       <div id="keep-controls" class="keep-controls" hidden>
         <button id="keep-start" type="button" disabled>Khoanh vật cần giữ</button>
         <button id="keep-apply" type="button" hidden disabled>Tách vùng đã khoanh</button>
         <button id="keep-cancel" type="button" hidden>Hủy khoanh</button>
       </div>
-      <label id="background-brush-size-control" hidden>Cỡ cọ <input id="background-brush-size" type="range" min="4" max="100" value="24"></label>
+      <label id="background-brush-size-control" hidden>
+        <select id="brush-effect" aria-label="Thao tác cọ">
+          <option value="erase">Xóa nền</option>
+          <option value="restore">Khôi phục chi tiết</option>
+        </select> Cỡ cọ <input id="background-brush-size" type="range" min="4" max="100" value="24"></label>
       <div class="actions" id="correction-controls" hidden>
         <select id="correction-action" aria-label="Cách xử lý vùng tô">
           <option value="erase">Xóa watermark</option>

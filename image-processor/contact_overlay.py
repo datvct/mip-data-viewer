@@ -166,7 +166,16 @@ def aligned_glyph_span(ink, height, width):
 def translucent_footer_banner(image):
     """Find a footer logo tile followed by a line of thin colored lettering."""
     height, width = image.shape[:2]
-    start = round(height * .80)
+    # A padded product photo can have a large blank margin below the strip.
+    # Outside the footer require both the colored tile and aligned glyphs.
+    bounds = _find_banner(image, round(height * .80))
+    if bounds is not None:
+        return bounds
+    return _find_banner(image, round(height * .48), strict=True)
+
+
+def _find_banner(image, start, strict=False):
+    height, width = image.shape[:2]
     footer = image[start:]
     if min(footer.shape[:2]) < 12:
         return None
@@ -204,6 +213,8 @@ def translucent_footer_banner(image):
         left = 0 if x <= .04 * width else max(0, x - padding)
         right = width if x + w >= .96 * width else min(width, x + w + padding)
         return left, start + y - padding, right, start + y + h + padding
+    if strict:
+        return None
     # JPEG chroma subsampling can break the connection between the tile and its
     # lettering. Look for the same layout in local brightness contrast.
     tint = blue - red
@@ -992,3 +1003,85 @@ def recover_footer_silhouette(original, result, bounds):
         missing = np.isin(labels, np.unique(labels[lost]))
         recovered = 255 + (band[missing] - white) / gain
         target[missing] = np.clip(np.rint(recovered), 0, 255).astype(np.uint8)
+
+
+def matching_footer_logos(image, bounds):
+    """Match the footer's own emblem to separate prints on the product."""
+    left, top, right, bottom = bounds
+    size = bottom - top
+    if size < 24 or right - left < 2 * size:
+        return None
+    blue = image[:, :, 0].astype(np.float32) - image[:, :, 2]
+    start = left if left else right - size
+    pad = max(1, size // 14)
+    tile = blue[top+pad:bottom-pad, start+pad:start+size-pad]
+    if tile.std() < 6:
+        return None
+    reference = cv2.resize(tile, (32, 32), interpolation=cv2.INTER_AREA)
+    hue, sat, _ = cv2.split(cv2.cvtColor(image[:top], cv2.COLOR_BGR2HSV))
+    ink = ((hue > 95) & (hue < 135) & (sat > 80)).astype(np.uint8)
+    mask = np.zeros(image.shape[:2], np.uint8)
+    for x, y, w, h, n in cv2.connectedComponentsWithStats(ink)[2][1:]:
+        if not (max(16, size*.22) <= w <= size*2 and .78 < w/h < 1.24):
+            continue
+        if not .35 < n/(w*h) < .95:
+            continue
+        sample = cv2.resize(blue[y:y+h, x:x+w], (32, 32), interpolation=cv2.INTER_AREA)
+        if sample.std() < 10 or cv2.matchTemplate(
+                sample, reference, cv2.TM_CCOEFF_NORMED)[0, 0] < .73:
+            continue
+        margin = max(2, round(w*.06))
+        mask[max(0,y-margin):y+h+margin, max(0,x-2*margin):x+w+margin] = 255
+    return mask if mask.any() else None
+
+
+def preserve_strip_details(original, result, bounds):
+    """Recover a dark foot and its narrow stem lost against a white backdrop."""
+    left, top, right, bottom = bounds
+    src = original[top:bottom, left:right]
+    dst = result[top:bottom, left:right]
+    if left == 0:
+        src, dst = src[:, ::-1], dst[:, ::-1]
+    h, w = src.shape[:2]
+    if h < 24 or w < 3*h:
+        return
+    # A small remnant of the blue tile can survive the surface guide.
+    tile = dst[:, :h]
+    blue = tile[:, :, 0].astype(int) - tile[:, :, 2]
+    residue = (blue > 18).astype(np.uint8)
+    if 0 < residue.mean() < .15 and np.median(np.abs(blue)) < 6:
+        fringe = cv2.dilate(residue, np.ones((5, 19), np.uint8))
+        residue |= fringe & (np.ptp(tile, axis=2) > 8)
+        mask = cv2.dilate(residue, np.ones((5, 5), np.uint8))
+        tile[:] = cv2.inpaint(tile, mask, 4, cv2.INPAINT_NS)
+
+    gray = src[:, :, 1]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((gray < 135).astype('uint8'))
+    for i, (x, y, width, height, area) in enumerate(stats[1:], 1):
+        if not (h < x < w-width and .2*h < width < h and .2*h < height < h
+                and y > h*.35 and area > width*height*.5):
+            continue
+        footprint = labels == i
+        if np.median(dst[footprint]) < 240:
+            continue
+        # Require a continuous dark vertical ridge rising from the middle
+        # of the foot to a surviving edge, with white space on both sides.
+        center = x + width//2
+        start = y
+        while start and dst[start-1, center].min() > 230:
+            start -= 1
+        if start == 0 or y-start < h*.12:
+            continue
+        shaft = gray[start:y, x:x+width]
+        profile = np.median(shaft, axis=0)
+        stem = np.flatnonzero(profile < 205)
+        stem = stem[np.abs(stem-width//2) < width*.2]
+        if len(stem) < 2 or np.ptp(stem) > width*.3:
+            continue
+        if np.mean(shaft[:, stem] < 215) < .8:
+            continue
+        if min(np.max(profile[:width//2]), np.max(profile[width//2:])) < 230:
+            continue
+        footprint[start:y+height//3, x+stem[0]:x+stem[-1]+1] = True
+        # Use luminance to avoid copying the blue URL over the neutral support.
+        dst[footprint] = gray[footprint, None]

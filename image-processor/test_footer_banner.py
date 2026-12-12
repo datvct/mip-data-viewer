@@ -9,6 +9,41 @@ from server import edge_watermark_mask, remove_watermark
 
 
 class FooterBannerTests(unittest.TestCase):
+    def test_banner_above_large_white_margin(self):
+        image = np.full((500, 500, 3), 255, np.uint8)
+        image[275:310, 274:313] = (190, 95, 35)
+        self.assertIsNone(translucent_footer_banner(image))
+        cv2.putText(image, "www.sample.example.com", (315, 301),
+                    cv2.FONT_HERSHEY_SIMPLEX, .50, (155, 80, 21), 1, cv2.LINE_AA)
+        self.assertIsNotNone(translucent_footer_banner(image))
+
+    def test_preserve_supported_foot_only(self):
+        from contact_overlay import preserve_strip_details
+        image = np.full((100, 300, 3), 255, np.uint8)
+        image[:40] = 160
+        result = image.copy()
+        image[40:64, 148:152] = 170
+        image[60:77, 136:164] = 80
+        image[60:77, 200:228] = 80
+        preserve_strip_details(image, result, (40, 20, 300, 80))
+        self.assertEqual(result[50, 150, 1], 170)
+        self.assertEqual(result[66, 150, 1], 80)
+        self.assertEqual(result[66, 212, 1], 255)
+
+    def test_match_footer_emblem_but_keep_blue_controls(self):
+        from contact_overlay import matching_footer_logos
+        image = np.full((400, 400, 3), 200, np.uint8)
+        patch = np.full((44, 44, 3), (180, 70, 30), np.uint8)
+        patch[:20, :20] = 200
+        patch[34:38, 6:36] = 220
+        image[80:124, 100:144] = patch
+        image[150:194, 250:294] = (180, 70, 30)
+        image[323:367, 203:247] = patch
+        mask = matching_footer_logos(image, (200, 320, 400, 370))
+        self.assertIsNotNone(mask)
+        self.assertTrue(mask[110, 125])
+        self.assertFalse(mask[160, 260])
+
     def test_recovers_attached_extension_but_not_detached_lettering(self):
         from contact_overlay import recover_footer_silhouette
         original = np.full((150, 250, 3), 255, np.uint8)

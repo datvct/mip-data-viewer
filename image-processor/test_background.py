@@ -2,10 +2,37 @@ import unittest
 
 import numpy as np
 
-from background import change_background, recover_package, recover_pale_foreground, trim_round_cast_shadow
+from background import recover_front_panel, change_background, recover_package, recover_pale_foreground, trim_round_cast_shadow
 
 
 class PaleForegroundTest(unittest.TestCase):
+    def test_cable_needs_contact_with_base(self):
+        from background import recover_attached_cables
+        color = np.full((400, 400, 3), 180, np.uint8)
+        alpha = np.zeros((400, 400), np.uint8)
+        alpha[100:360, 40:370] = 255
+        alpha[343:, 100:160] = 0
+        color[343:351, 100:160] = (0, 90, 190)
+        color[350:390, 125:132] = (0, 90, 190)
+        color[370:380, 220:280] = (0, 90, 190)
+        result = recover_attached_cables(color, alpha)
+        self.assertEqual(result[355, 120], 255)
+        self.assertEqual(result[385, 130], 255)
+        self.assertEqual(result[375, 225], 0)
+
+    def test_panel_gap_requires_visible_bottom_lip(self):
+        alpha = np.zeros((400, 400), np.uint8)
+        alpha[120:330, 55:345] = 255
+        alpha[260:330, 215:292] = 0
+        color = np.full((400, 400, 3), 190, np.uint8)
+        color[330:337, 55:345] = 70
+        color[330:337, 215:292] = 190
+        np.testing.assert_array_equal(recover_front_panel(color, alpha), alpha)
+        color[330:337, 215:292] = 70
+        result = recover_front_panel(color, alpha)
+        self.assertTrue(np.all(result[260:328, 215:292] == 255))
+        self.assertFalse(result[330:].any())
+
     def test_preserves_close_up_package_only_with_confirmed_edges(self):
         color = np.full((400, 400, 3), (140, 190, 220), np.uint8)
         for y in range(400):
