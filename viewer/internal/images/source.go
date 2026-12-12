@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"crawlviewer/internal/httpx"
@@ -187,6 +191,24 @@ func downloadPublicSourceImage(ctx context.Context, value string) ([]byte, strin
 	return downloadPublicImageAs(ctx, value, "image/svg+xml,image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/x-icon,*/*;q=0.8", sniffSourceImage)
 }
 
+// Retry a read-only request once using the same validated address and deadline.
+func fetchSourceImage(client *http.Client, req *http.Request) (*http.Response, error) {
+	response, err := client.Do(req)
+	if err == nil || req.Context().Err() != nil {
+		return response, err
+	}
+	var networkError net.Error
+	if !(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) || (errors.As(err, &networkError) && networkError.Timeout())) {
+		return nil, err
+	}
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-time.After(200 * time.Millisecond):
+		return client.Do(req.Clone(req.Context()))
+	}
+}
+
 func downloadPublicImageAs(ctx context.Context, value, accept string, sniff func([]byte) (string, error)) ([]byte, string, error) {
 	current, err := url.Parse(strings.TrimSpace(value))
 	if err != nil {
@@ -218,13 +240,24 @@ func downloadPublicImageAs(ctx context.Context, value, accept string, sniff func
 		req.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,en;q=0.8")
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 		req.Header.Set("Referer", current.Scheme+"://"+current.Host+"/")
-		response, err := client.Do(req)
+		response, err := fetchSourceImage(client, req)
 		if err != nil {
 			transport.CloseIdleConnections()
-			if ctx.Err() != nil {
+			cause := err
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				cause = urlErr.Err
+			}
+			log.Printf("Image download failed for %s: %v", current.Hostname(), cause)
+			var certificateError *tls.CertificateVerificationError
+			if errors.As(err, &certificateError) {
+				return nil, "", errors.New("Không xác minh được chứng chỉ HTTPS của máy chủ ảnh.")
+			}
+			var networkError net.Error
+			if ctx.Err() != nil || (errors.As(err, &networkError) && networkError.Timeout()) {
 				return nil, "", errors.New("Hết thời gian tải ảnh. Hãy thử lại hoặc chọn tệp từ máy.")
 			}
-			return nil, "", errors.New("Chưa tải được ảnh. Bạn có thể chọn ảnh từ máy.")
+			return nil, "", fmt.Errorf("Không kết nối được với %s. Hãy thử lại hoặc chọn ảnh từ máy.", current.Hostname())
 		}
 		if response.StatusCode >= 300 && response.StatusCode < 400 {
 			location := response.Header.Get("Location")
@@ -243,7 +276,7 @@ func downloadPublicImageAs(ctx context.Context, value, accept string, sniff func
 		if response.StatusCode != http.StatusOK {
 			response.Body.Close()
 			transport.CloseIdleConnections()
-			return nil, "", errors.New("Tải ảnh không thành công.")
+			return nil, "", fmt.Errorf("Máy chủ ảnh trả về HTTP %d.", response.StatusCode)
 		}
 		if response.ContentLength > imageMaxBytes {
 			response.Body.Close()

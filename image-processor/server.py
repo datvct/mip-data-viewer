@@ -16,12 +16,12 @@ import cv2
 import numpy as np
 
 from background import BackgroundEngineError, change_background
-from image_review import check_faint_text, compare_images
+from image_review import check_faint_text, compare_images, repair_footer_domains, repair_tinted_domains
 from contact_overlay import (
-    matching_footer_logos, recover_footer_silhouette, preserve_strip_details,
+    matching_footer_logos, retain_print_under_tile, recover_footer_silhouette, preserve_strip_details,
     blue_corner_url_mask, footer_banner_mask, footer_text_residue, footer_tile_residue, guide_flat_footer_surface,
     has_aligned_glyphs, inset_contact_strip_mask, repair_translucent_footer, restore_translucent_strip, stripe_has_text,
-    translucent_footer_banner,
+    translucent_footer_banner, smooth_upper_caption, slanted_edges_cross_tile,
 )
 from repeated_watermark import has_stamp_residue, remove_repeated_watermark, repeat_review_mask, stamp_blue_trace
 from text_watermark import pale_overlay_mask, retry_tiled_light_residue, text_watermark_mask, tiled_light_pattern, undo_light_overlay
@@ -832,7 +832,7 @@ def review_detector_output(original, result, marks, review):
     return True
 
 
-def verify_watermark_output(original, result, template=None, *, check_yolo=False):
+def verify_watermark_output(original, result, template=None, *, check_yolo=False, alpha=None):
     """Check the final pixels and the original before an image can be saved."""
     marks = edge_watermark_mask(original)
     if marks is None:
@@ -863,6 +863,8 @@ def verify_watermark_output(original, result, template=None, *, check_yolo=False
     if repeated_logo is not None:
         review |= cv2.resize(repeated_logo, review.shape[::-1], interpolation=cv2.INTER_NEAREST)
     faint_scan_completed = check_faint_text(result, review)
+    if alpha is not None:
+        review[cv2.resize(alpha, review.shape[::-1], interpolation=cv2.INTER_AREA) == 0] = 0
     regions = watermark_review_regions(review)
     return regions, "review" if regions else "clear" if detector_ok and ocr_completed and faint_scan_completed else "unknown"
 
@@ -889,9 +891,24 @@ def footer_mask(image, regions):
     return mask
 
 
-def restore_footer_hybrid(image, banner, detections=None):
+def restore_footer_hybrid(image, banner, detections=None, original=None):
     result = image.copy()
     repair = np.zeros(image.shape[:2], np.uint8)
+    source = original if original is not None else image
+    if slanted_edges_cross_tile(source, banner):
+        # Keep original edge context on both sides of the translucent band.
+        left, top, right, bottom = banner
+        inset = max(1, round((bottom-top)*.04))
+        side = max(1, round((bottom-top)*.055))
+        region = (left+side if left else left, top+inset,
+                  right-side if right < image.shape[1] else right, bottom-inset)
+        selected = footer_mask(image, [region])
+        candidate = restore_with_lama(source, selected)
+        if candidate is not None:
+            outside = footer_mask(image, [banner]) == 0
+            candidate[outside] = image[outside]
+        if candidate is not None and not footer_residues(image, candidate, banner):
+            return candidate
     if restore_translucent_strip(result, banner, repair):
         # Only extend confirmed letter strokes inside a detector proposal.
         if detections is not None and repair.any():
@@ -1125,9 +1142,48 @@ def complete_opencv_repair(original, restored, detections):
     return result
 
 
-def remove_watermark(image, template, engine="opencv", brush_mask=None):
+def watermark_source(value):
+    # Keep normal decoding (including EXIF orientation) for opaque photographs.
+    if value.startswith(("/9j/", "Qk")):
+        return decode(value), None
+    raw = decode(value, cv2.IMREAD_UNCHANGED)
+    if raw.ndim == 3 and raw.shape[2] == 4:
+        if raw.dtype == np.uint16:
+            raw = cv2.convertScaleAbs(raw, alpha=1 / 257)
+        if raw[:, :, 3].min() < 255:
+            return visible_colors(raw), raw
+    return decode(value), None
+
+
+def visible_colors(image):
+    if image.ndim != 3 or image.shape[2] != 4:
+        return image
+    opacity = image[:, :, 3:].astype(np.float32) / 255
+    return np.rint(image[:, :, :3] * opacity + 255 * (1 - opacity)).astype(np.uint8)
+
+
+def restore_transparency(restored, source, url):
+    result = source.copy()
+    alpha = result[:, :, 3]
+    opaque = alpha == 255
+    result[opaque, :3] = restored[opaque]
+    if url is not None:
+        # Reconstruct the overlap from device colours, excluding the white matte.
+        x, y, w, h = cv2.boundingRect(url)
+        area = np.s_[max(0, y-h):y+2*h, max(0, x-h):x+w+h]
+        marked = url[area] != 0
+        body = alpha[area] >= 200
+        if (marked & body).any() and (body & ~marked).any():
+            fill = (~body | marked).astype(np.uint8)
+            repaired = cv2.inpaint(source[area][:, :, :3], fill, 3, cv2.INPAINT_NS)
+            result[area][marked & body, :3] = repaired[marked & body]
+        alpha[area][marked & ~body] = 0
+    return result
+
+
+def remove_watermark(image, template, engine="opencv", brush_mask=None, source=None):
     if engine != "hybrid":
-        return process_watermark(image, template, engine, brush_mask, None)
+        return process_watermark(image, template, engine, brush_mask, None, source)
     try:
         detections = watermark_models.detect(image)
     except Exception as error:
@@ -1136,16 +1192,17 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
     parent = processing_engines.get()
     token = processing_engines.set(used)
     try:
-        return process_watermark(image, template, engine, brush_mask, detections)
+        return process_watermark(image, template, engine, brush_mask, detections, source)
     finally:
         processing_engines.reset(token)
         if parent is not None:
             parent.update(used)
 
 
-def process_watermark(image, template, engine, brush_mask, detections):
+def process_watermark(image, template, engine, brush_mask, detections, source):
     original = image
     automatic = template is None and brush_mask is None
+    url = blue_corner_url_mask(image, source[:, :, 3]) if automatic and source is not None else None
     promotion = corner_promotion_mask(image) if automatic else None
     promotion_overlap = None
     if promotion is not None:
@@ -1179,6 +1236,8 @@ def process_watermark(image, template, engine, brush_mask, detections):
         # A clipped shape elsewhere in the photo may be a sign or part of a device.
         mask = edge_watermark_mask(image, require_margin=banner is not None)
         mask = refine_strokes(image, mask, detections)
+        if url is not None:
+            mask = url if mask is None else cv2.bitwise_or(mask, url)
 
     if mask is None:
         restored = image.copy()
@@ -1232,15 +1291,20 @@ def process_watermark(image, template, engine, brush_mask, detections):
                         clean[agree] = candidate[agree]
                     restored = clean
                 previous = restored
-                restored = restore_footer_hybrid(previous, banner, detections)
+                restored = restore_footer_hybrid(previous, banner, detections, original)
                 recover_footer_silhouette(previous, restored, banner)
                 preserve_strip_details(original, restored, banner)
+                retain_print_under_tile(original, restored, banner)
+                smooth_upper_caption(original, restored, banner)
             else:
                 restored = restore_masked(restored, footer_mask(image, [banner]), engine)
             border_overlays = True
     # A previous detector may have removed only part of a multi-region mark.
     strokes = pale_overlay_mask(original, detections) if automatic else None
-    if strokes is not None:
+    if strokes is not None and banner is not None:
+        # Do not repaint pale product details inside the repaired strip.
+        strokes[footer_mask(original, [banner]) != 0] = 0
+    if strokes is not None and strokes.any():
         # Keep bright glyphs from bleeding into LaMA context during resizing.
         base = cv2.inpaint(restored, strokes, 3, cv2.INPAINT_NS)
         candidate = restore_masked(base, strokes, engine)
@@ -1280,6 +1344,9 @@ def process_watermark(image, template, engine, brush_mask, detections):
                         colored_review = False
     if automatic and mask is not None and has_edge_residue:
         candidate = retry_edge_residue(restored, mask, image)
+        if candidate is not None and banner is not None:
+            protected = footer_mask(image, [banner]) != 0
+            candidate[protected] = restored[protected]
         if candidate is not None:
             followup, _ = review_watermark_mask(
                 candidate, template, stamp, require_margin=banner is not None, original=image,
@@ -1327,6 +1394,10 @@ def process_watermark(image, template, engine, brush_mask, detections):
         h, w = review.shape
         review[top * h // height:(bottom * h + height - 1) // height,
                left * w // width:(right * w + width - 1) // width] = 255
+    if source is not None:
+        restored = restore_transparency(restored, source, url)
+        visible = cv2.resize(restored[:, :, 3], review.shape[::-1], interpolation=cv2.INTER_AREA)
+        review[visible == 0] = 0
     success, encoded = cv2.imencode(".webp", restored, [cv2.IMWRITE_WEBP_QUALITY, 101])
     if not success:
         raise ValueError("Không tạo được ảnh kết quả.")
@@ -1383,10 +1454,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not success:
                     raise ValueError("Không tạo được ảnh PNG.")
                 return self.reply(200, encoded.tobytes(), "image/png")
-            original = decode(payload["image"])
+            original, source = watermark_source(payload["image"])
             if self.path == "/verify":
+                result, rgba = watermark_source(payload["result"])
                 regions, status = verify_watermark_output(
-                    original, decode(payload["result"]), check_yolo=True,
+                    original, result, check_yolo=True,
+                    alpha=rgba[:, :, 3] if rgba is not None else None,
                 )
                 return self.reply(200, review=regions, review_status=status)
             engine = payload.get("engine") or "hybrid"
@@ -1394,15 +1467,34 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Công cụ xử lý ảnh không hợp lệ.")
             template = decode(payload["template"]) if payload.get("template") else None
             brush = decode(payload["mask"], cv2.IMREAD_GRAYSCALE) if payload.get("mask") else None
-            output, coverage, review = remove_watermark(original, template, engine, brush)
-            result = cv2.imdecode(np.frombuffer(output, np.uint8), cv2.IMREAD_COLOR) if output else original
+            output, coverage, review = remove_watermark(original, template, engine, brush, source)
+            result = original if source is None else source
+            if output:
+                result = cv2.imdecode(np.frombuffer(output, np.uint8), cv2.IMREAD_UNCHANGED)
+            if template is None and brush is None and source is None:
+                repaired = repair_footer_domains(result)
+                tinted = repair_tinted_domains(result if repaired is None else repaired)
+                if tinted is not None:
+                    repaired = tinted
+                if repaired is not None:
+                    result = repaired
+                    success, encoded = cv2.imencode(
+                        ".webp", result, [cv2.IMWRITE_WEBP_QUALITY, 101],
+                    )
+                    if not success:
+                        raise ValueError("Không tạo được ảnh kết quả.")
+                    if output is None:
+                        coverage = "border"
+                    output = encoded.tobytes()
+                    record_engine("opencv")
             checked_regions, checked_status = verify_watermark_output(
-                original, result, template, check_yolo=engine == "hybrid",
+                original, visible_colors(result), template, check_yolo=engine == "hybrid",
+                alpha=result[:, :, 3] if result.shape[2] == 4 else None,
             )
             review = list(dict.fromkeys(tuple(region) for region in [*(review or []), *checked_regions]))
             review_status = "review" if review else checked_status
             if output is None and (review_status != "clear" or payload.get("retain_clean") is True):
-                unchanged = decode(payload["image"], cv2.IMREAD_UNCHANGED) if review_status == "clear" else original
+                unchanged = source if source is not None else original
                 success, encoded = cv2.imencode(".webp", unchanged, [cv2.IMWRITE_WEBP_QUALITY, 101])
                 if not success:
                     raise ValueError("Không tạo được ảnh kết quả.")

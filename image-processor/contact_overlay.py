@@ -4,17 +4,37 @@ import cv2
 import numpy as np
 
 
-def blue_corner_url_mask(image):
+def blue_corner_url_mask(image, alpha=None):
     """Find a thin blue address with aligned dots near a lower corner."""
     height, width = image.shape[:2]
     start = round(height * .80)
     footer = image[start:]
     hue, saturation, _ = cv2.split(cv2.cvtColor(footer, cv2.COLOR_BGR2HSV))
     blue, green, red = cv2.split(footer.astype(np.int16))
-    ink = (
-        (hue >= 103) & (hue <= 135) & (saturation >= 110)
-        & (blue - green >= 24) & (blue - red >= 28)
-    ).astype(np.uint8)
+    blue_bias = blue - green
+    candidates = (
+        (hue >= 103) & (hue <= 135) & (saturation >= 60)
+        & (blue - red >= 28)
+    )
+    # A blue housing can join the letters into one oversized component.
+    # Retry with stronger chroma separation while retaining the URL checks.
+    for threshold in (20, 40):
+        ink = (candidates & (blue_bias >= threshold)).astype(np.uint8)
+        mask = _address_lines(ink, height, start, alpha, red, green, blue, threshold)
+        if mask is not None:
+            return mask
+    return None
+
+
+def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
+    width = ink.shape[1]
+    # Separate lettering touching a similarly coloured case before grouping.
+    # Vertical runs taller than any accepted word belong to the background.
+    span = int(height * .071) | 1
+    long_runs = cv2.morphologyEx(ink, cv2.MORPH_OPEN,
+                                 np.ones((span + 2, 1), np.uint8),
+                                 borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    ink = cv2.subtract(ink, long_runs)
     _, _, components, _ = cv2.connectedComponentsWithStats(ink)
     join = max(5, (width // 62) | 1)
     grouped = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, join), np.uint8))
@@ -22,23 +42,61 @@ def blue_corner_url_mask(image):
     mask = np.zeros((height, width), dtype=np.uint8)
     for x, y, w, h, _ in lines[1:]:
         at_corner = x <= .09 * width or x + w >= .91 * width
-        if not (at_corner and .19 * width <= w <= .60 * width
-                and .028 * height <= h <= .071 * height and w >= 7 * h):
+        translucent = False
+        if alpha is not None:
+            region = np.s_[y:y+h, x:x+w]
+            values = alpha[start:][region][ink[region] != 0]
+            translucent = (values.size > 0 and np.median(values) < 210
+                           and start + y > .88 * height)
+        min_height = max(6, w / 24)
+        if not ((at_corner or translucent) and .19 * width <= w <= .60 * width
+                and min_height <= h <= .071 * height
+                and w >= 7 * h):
             continue
+        baseline_slack = .34 if translucent else .18
         dots = [
-            dot_x
+            (dot_x, dot_y + dot_h)
             for dot_x, dot_y, dot_w, dot_h, area in components[1:]
-            if x < dot_x < x + w and abs(dot_y + dot_h - y - h) <= max(2, .18 * h)
+            if x < dot_x < x + w and abs(dot_y + dot_h - y - h) <= max(2, baseline_slack * h)
             and .10 * h <= min(dot_w, dot_h) <= max(dot_w, dot_h) <= .43 * h
             and max(dot_w, dot_h) <= 1.8 * min(dot_w, dot_h)
-            and area >= .5 * dot_w * dot_h
+            and area >= .42 * dot_w * dot_h
         ]
-        if not any(.12 * w <= b - a <= .65 * w for a in dots for b in dots):
+        if not any(.12 * w <= b - a <= .65 * w and abs(ay - by) <= 2
+                   for a, ay in dots for b, by in dots):
             continue
         mask[start + y:start + y + h, x:x + w] = ink[y:y + h, x:x + w]
+        # Warm packaging can neutralize the first or last blue character.
+        # Follow a nearby dark stroke only at the confirmed text baseline.
+        for a, b in ((max(0, x-h), x), (x+w, min(width, x+w+h))):
+            if a >= b:
+                continue
+            region = np.s_[y:y+h, a:b]
+            # Blue blended over orange/yellow can remain red-dominant.
+            # Look for a local drop in red-blue contrast at the letter edge.
+            above = np.s_[max(0, y-h):y, a:b]
+            if y > 0:
+                baseline = np.median(red[above] - blue[above], axis=0)
+                mixed = ((baseline > 100) & (red[region] - blue[region] < baseline * .6)
+                         & (green[region] < 175) & (blue[region] > 50))
+                near = mixed[:, -h//2:] if b == x else mixed[:, :h//2]
+                if near.sum() >= .03 * h * h:
+                    if b == x:
+                        mask[start+y+h//5:start+y+h, x-h//2:x+h] = 1
+                    else:
+                        mask[start+y+h//5:start+y+h, a-h:a+h//2] = 1
+            neutral = (np.abs(red[region]-blue[region]) < 95)
+            letters = neutral & (green[region] < 170) & (green[region] > 60)
+            _, ids, stats, _ = cv2.connectedComponentsWithStats(letters.astype(np.uint8))
+            for i, (cx, cy, cw, ch, area) in enumerate(stats[1:], 1):
+                gap = b-a-cx-cw if b == x else cx
+                if (gap <= h*.2 and .4*h < ch < .94*h and cy+ch >= .8*h
+                        and .15*h < cw and area < .94*cw*ch):
+                    mask[start+y+h//4:start+y+h, a+cx:a+cx+cw+h//2] = 1
     if mask.any():
-        padding = max(2, round(width / 110))
+        padding = max(3 if threshold > 20 else 2, round(width / 260))
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * padding + 1,) * 2)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 3*padding+1), np.uint8))
         return cv2.dilate(mask, kernel) * 255
     return None
 
@@ -171,7 +229,24 @@ def translucent_footer_banner(image):
     bounds = _find_banner(image, round(height * .80))
     if bounds is not None:
         return bounds
-    return _find_banner(image, round(height * .48), strict=True)
+    bounds = _find_banner(image, round(height * .48), strict=True)
+    if bounds is not None:
+        return bounds
+
+    # Elsewhere require a square tile and aligned lettering at two
+    # independent tint thresholds before touching a product surface.
+    tint = image[:, :, 0].astype(np.int16) - image[:, :, 2]
+    candidates = []
+    for level in (13, 21, 40):
+        box = footer_from_tile(image, (tint >= level).astype(np.uint8), 0)
+        if box is None or box[1] >= height * .80:
+            continue
+        tolerance = max(3, (box[3] - box[1]) * .15)
+        for other in candidates:
+            if max(abs(a-b) for a, b in zip(box, other)) <= tolerance:
+                return other
+        candidates.append(box)
+    return None
 
 
 def _find_banner(image, start, strict=False):
@@ -246,33 +321,50 @@ def footer_from_horizontal_edges(footer, ink, start):
         light = gray[:, ::-1] if mirrored else gray
         color = tint[:, ::-1] if mirrored else tint
         profile = np.median(edges[:, -round(width * .32):], axis=1)
-        starts = sorted(np.flatnonzero(profile > 18).tolist(), key=profile.__getitem__, reverse=True)[:8]
+        starts = sorted(np.flatnonzero(profile > 12).tolist(), key=profile.__getitem__, reverse=True)[:8]
         for top in starts:
             lo, hi = top + round(height * .035), min(len(edges), top + round(height * .105))
             if lo >= hi:
                 continue
-            bottom = lo + int(np.argmin(profile[lo:hi]))
-            if profile[bottom] > -18:
-                continue
-            supported = first_strip_column(edges, top, bottom)
-            if supported is None:
-                continue
-            first = max(0, supported - (bottom - top))
-            if not .24 * width <= width - first <= .70 * width:
-                continue
-            upper = top + margin // 2
-            lower = bottom + margin // 2
-            if not stripe_has_text(light[upper:lower, first:]):
-                continue
-            padding = max(2, round((lower - upper) * .09))
-            first = strip_start(color, upper, lower, first, supported)
-            for regions in color_regions:
-                first = extend_strip_to_tile(regions, first, upper, lower, width, mirrored)
-            left, right = max(0, first - padding), width
-            if mirrored:
-                left, right = width - right, width - left
-            return (left, max(start, start + upper - padding),
-                    right, min(height, start + lower + padding))
+            # Product seams may be stronger than the lower overlay boundary.
+            # Test distinct local valleys, requiring support across the strip.
+            valleys = [row for row in range(lo, hi) if profile[row] <= -12
+                       and profile[row] == profile[max(0, row-margin):row+margin+1].min()]
+            for bottom in sorted(valleys, key=profile.__getitem__):
+                supported = first_strip_column(edges, top, bottom)
+                if supported is None:
+                    continue
+                first = max(0, supported - (bottom - top))
+                if not .24 * width <= width - first <= .70 * width:
+                    continue
+                upper = top + margin // 2
+                lower = bottom + margin // 2
+                if not stripe_has_text(light[upper:lower, first:]):
+                    continue
+                padding = max(2, round((lower - upper) * .09))
+                first = strip_start(color, upper, lower, first, supported)
+                for regions in color_regions:
+                    first = extend_strip_to_tile(regions, first, upper, lower, width, mirrored)
+                # A textured background may shift the projected tile by its
+                # entire width. Find two vertical seams one tile apart.
+                band = footer[upper:lower].astype(np.float32)
+                if mirrored:
+                    band = band[:, ::-1]
+                jumps = np.median(np.linalg.norm(np.diff(band, axis=1), axis=2), axis=0)
+                size = lower - upper
+                seams = np.flatnonzero(jumps > 30) + 1
+                pairs = [(min(jumps[a-1], jumps[b-1]), a)
+                         for a in seams if abs(a-first) <= size*1.2
+                         for b in seams if .9*size <= b-a <= 1.17*size]
+                if pairs:
+                    first = int(max(pairs)[1])
+                elif profile[top] <= 18 or profile[bottom] >= -18:
+                    continue
+                left, right = max(0, first - padding), width
+                if mirrored:
+                    left, right = width - right, width - left
+                return (left, max(start, start + upper - padding),
+                        right, min(height, start + lower + padding))
     return None
 
 
@@ -345,7 +437,7 @@ def first_strip_column(edges, top, bottom):
     """Require two aligned boundaries that run across most of the caption."""
     support = (edges[top] > 10) & (edges[bottom] < -10)
     width = len(support)
-    if np.mean(support[-round(width * .20):]) < .70:
+    if np.mean(support[-round(width * .20):]) < .65:
         return None
     smooth = cv2.blur(
         support[None, :].astype(np.float32), (max(3, width // 55), 1),
@@ -597,6 +689,8 @@ def restore_stable_strip(image, bounds, view, margin, repair):
         view[margin:-margin, lead:] = cv2.inpaint(text_pixels, strokes, 3, cv2.INPAINT_NS)
     else:
         view[margin:-margin, lead:] = fill_strip_letters(text_pixels, strokes)
+    if repair is not None and np.median(difference[height:]) > 25:
+        repair[first:last, :lead] = 255
     repair_footer_tile(image, bounds, lead, first, last, mirrored, textured=textured)
     return True
 
@@ -1085,3 +1179,107 @@ def preserve_strip_details(original, result, bounds):
         footprint[start:y+height//3, x+stem[0]:x+stem[-1]+1] = True
         # Use luminance to avoid copying the blue URL over the neutral support.
         dst[footprint] = gray[footprint, None]
+
+
+def retain_print_under_tile(original, result, bounds):
+    """Transfer surviving fine print on a saturated, flat package panel."""
+    left, top, right, bottom = bounds
+    h = bottom - top
+    if left == 0 or top < 4 or bottom+4 > len(original) or h < 30:
+        return
+    src = original[top:bottom, left:left+h]
+    dst = result[top:bottom, left:left+h]
+    if src.shape[1] != h:
+        return
+    surround = original[bottom:bottom+4, left:left+h]
+    color = np.median(surround, axis=(0, 1))
+    if np.ptp(color) < 95 or np.median(np.abs(surround-color)) > 10:
+        return
+    # Printed dark strokes remain darker than the tinted tile. Ignore its
+    # long frame and broad logo curves when transferring local contrast.
+    gray = cv2.cvtColor(src, cv2.COLOR_BGR2GRAY)
+    k = max(3, h//14) | 1
+    contrast = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((k,k), np.uint8))
+    ink = (contrast > 12) & (gray < 115)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+    valid = [i for i, (_, _, w, height, area) in enumerate(stats[1:], 1)
+             if 2 <= height < h*.18 and w < h*.85 and area >= 4]
+    if len(valid) < 8:
+        return
+    strength = np.clip(contrast.astype(float)/92, 0, .92)
+    rows = np.count_nonzero(ink, axis=1) >= h*.12
+    strength *= rows[:, None] & (gray < 130)
+    dst[:] = np.rint(color * (1-strength[..., None])).astype(np.uint8)
+
+    # Blend the strip on low-contrast background only, stopping at panel edges.
+    block = result[top:bottom, left+h:right]
+    above = original[top-4:top, left+h:right].astype(float)
+    below = original[bottom:bottom+4, left+h:right].astype(float)
+    samples = np.vstack((above, below))
+    flat = np.ptp(samples, axis=0).max(axis=1) < 34
+    flat &= samples.min(axis=(0, 2)) > 105
+    ramp = np.linspace(0, 1, h)[:, None, None]
+    surface = above.mean(axis=0)*(1-ramp) + below.mean(axis=0)*ramp
+    block[:, flat] = np.rint(surface[:, flat]).astype(np.uint8)
+
+
+def smooth_upper_caption(original, result, bounds):
+    """Interpolate only uniform columns crossing a confirmed upper caption."""
+    left, top, right, bottom = bounds
+    h = bottom-top
+    if bottom > len(original)*.5 or top < 3 or h < 15:
+        return
+    # Skip the emblem, which can straddle a device corner.
+    if left == 0:
+        right -= h
+    else:
+        left += h
+    if right <= left:
+        return
+    upper = original[top-3:top, left:right].astype(np.float32)
+    lower = original[bottom:bottom+3, left:right].astype(np.float32)
+    samples = np.vstack((upper, lower))
+    uniform = np.ptp(samples, axis=0).max(axis=1) < 32
+    ref = samples.mean(axis=0)
+    uniform &= np.ptp(ref, axis=1) < 16
+    uniform &= (ref.max(axis=1) < 100) | (ref.min(axis=1) > 240)
+    # Require the same flat fill on both inside edges of the overlay.
+    band = original[top:bottom, left:right].astype(np.float32)
+    inside = band[[h//5, -h//5]]
+    uniform &= np.abs(inside[0]-inside[1]).max(axis=1) < 15
+    uniform &= np.std(band, axis=0).max(axis=1) < 42
+    flat = cv2.morphologyEx(uniform[None].astype(np.uint8), cv2.MORPH_OPEN,
+                            np.ones((1, max(3, h//5)|1), np.uint8))[0] != 0
+    ramp = np.linspace(0, 1, h)[:, None, None]
+    patch = upper.mean(axis=0)*(1-ramp) + lower.mean(axis=0)*ramp
+    result[top:bottom, left:right][:, flat] = np.rint(patch[:, flat]).astype(np.uint8)
+
+
+def slanted_edges_cross_tile(image, bounds):
+    """Detect parallel diagonal device edges that vertical fill would smear."""
+    left, top, right, bottom = bounds
+    size = bottom - top
+    if left == 0:
+        image = image[:, ::-1]
+        left = image.shape[1] - right
+    if size < 24 or left < size or top < size//2:
+        return False
+    patch = image[top-size//2:bottom, left-size:left+size]
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    lines = cv2.HoughLinesP(cv2.Canny(gray, 50, 130), 1, np.pi/180,
+                            threshold=size//3, minLineLength=size*.8,
+                            maxLineGap=size*.14)
+    if lines is None:
+        return False
+    crossings = []
+    for x, y, end_x, end_y in lines[:, 0]:
+        if x >= size*.6 or end_x <= size*1.25:
+            continue
+        slope = (end_y-y)/(end_x-x)
+        level = (y + slope*(size-x))/size - .5
+        if .12 < abs(slope) < .85 and .10 < level < .90:
+            for angle, other in crossings:
+                if abs(slope-angle) < .09 and abs(level-other) > .12:
+                    return True
+            crossings.append((slope, level))
+    return False

@@ -172,3 +172,90 @@ def compare_images(original, result, source_marks):
     check_structure(before, after, marks, review)
     completed = check_text(before, after, marks, review)
     return review, completed
+
+
+def repair_footer_domains(image):
+    """Remove isolated OCR-confirmed web addresses on plain light margins."""
+    height, width = image.shape[:2]
+    scale = min(3, 1600 / max(width, height))
+    preview = cv2.resize(image, None, fx=scale, fy=scale,
+                         interpolation=cv2.INTER_CUBIC)
+    result = None
+    for word in read_words(preview) or []:
+        if word.confidence < 65 or not DOMAIN.search(word.text) or not re.fullmatch(
+            r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,12}/?", word.text, re.I
+        ):
+            continue
+        x, y, w, h = (round(v / scale) for v in word.box)
+        if w < max(5 * h, .12 * width) or h > .08 * height or h < 4:
+            continue
+        pad = max(3, round(.25 * h))
+        if min(x, y, width-x-w, height-y-h) < pad:
+            continue
+        area = np.s_[y-pad:y+h+pad, x-pad:x+w+pad]
+        patch = image[area]
+        ring = np.ones(patch.shape[:2], bool)
+        ring[2:-2, 2:-2] = False
+        color = np.median(patch[ring], axis=0)
+        delta = np.abs(patch - color).max(axis=2)
+        if color.min() < 210 or delta[ring].max() > 16:
+            continue
+        ink = (delta > 5).astype(np.uint8)
+        if not .02 < ink.mean() < .5:
+            continue
+        if result is None:
+            result = image.copy()
+        result[area][cv2.dilate(ink, np.ones((3, 3), np.uint8)) > 0] = color
+    return result
+
+
+def repair_tinted_domains(image):
+    """Use colour contrast to recover faint URL strokes on dark panels."""
+    height, width = image.shape[:2]
+    if max(height, width) > 2000:
+        return None
+    blue, _, red = cv2.split(image)
+    ink = ((cv2.subtract(red, blue) > 8) & (red < 105)).astype(np.uint8)
+    groups = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 13), np.uint8))
+    stats = cv2.connectedComponentsWithStats(groups)[2][1:]
+    if not any(w > .2 * width and 6 < h < .1 * height and w > 6*h
+               for _, _, w, h, _ in stats):
+        return None
+    words = read_words(255 - ink * 255) or []
+    for word in words:
+        if word.confidence < 70 or not re.fullmatch(
+                r"www\.[a-z0-9-]+(?:\.[a-z]{2,})+", word.text, re.I):
+            continue
+        x, y, w, h = word.box
+        if w < .2 * width or w < 6*h or y < 4 or y+h+4 >= height:
+            continue
+        end = x+w
+        for other in sorted(words, key=lambda item: item.box[0]):
+            a, b, c, d = other.box
+            if (0 <= a-end < h*.5 and abs(b+d/2-y-h/2) < h*.2
+                    and re.fullmatch(r"[a-z]{2,3}", other.text, re.I)):
+                end = a+c
+        rows = np.flatnonzero(ink[y:y+h, x:end].mean(axis=1) > .009)
+        if len(rows) < 5:
+            continue
+        y += int(rows[0]) - 2
+        h = int(rows[-1] - rows[0]) + 5
+        if y < 4 or y+h+4 >= height:
+            continue
+        area = np.s_[y:y+h, max(0, x-2):end+3]
+        patch = image[area]
+        top = np.median(image[y-4:y, area[1]], axis=0)
+        bottom = np.median(image[y+h:y+h+4, area[1]], axis=0)
+        # Preserve switches, edges and any column without consistent samples.
+        stable = (np.abs(top-bottom).max(axis=1) < 12) & (top.max(axis=1) < 100)
+        if stable.mean() < .85:
+            continue
+        reference = np.linspace(top, bottom, h)
+        tint = (cv2.subtract(red[area], blue[area]) > 5).astype(np.uint8)
+        strokes = cv2.dilate(tint, np.ones((5, 5), np.uint8)) > 0
+        selected = strokes & stable & (np.abs(patch-reference).max(axis=2) < 50)
+        if selected.any():
+            result = image.copy()
+            result[area][selected] = np.rint(reference[selected]).astype(np.uint8)
+            return result
+    return None

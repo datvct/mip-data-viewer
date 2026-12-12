@@ -9,6 +9,29 @@ from server import edge_watermark_mask, remove_watermark
 
 
 class FooterBannerTests(unittest.TestCase):
+    def test_address_touching_blue_housing(self):
+        from contact_overlay import blue_corner_url_mask
+
+        image = np.full((500, 500, 3), 255, np.uint8)
+        image[100:490, 100:335] = (148, 118, 65)
+        cv2.putText(image, "www.instrument.com", (270, 493),
+                    cv2.FONT_HERSHEY_SIMPLEX, .62, (220, 50, 25), 1)
+        mask = blue_corner_url_mask(image)
+        self.assertIsNotNone(mask)
+        self.assertFalse(mask[:470].any())
+        self.assertTrue(mask[image[:, :, 0] == 220].all())
+
+
+    def test_small_address_on_portrait_photo(self):
+        image = np.full((900, 500, 3), 255, np.uint8)
+        image[100:740, 100:390] = (10, 130, 240)
+        cv2.putText(image, "www.instrument.com", (294, 780),
+                    cv2.FONT_HERSHEY_SIMPLEX, .55, (230, 160, 110), 1)
+        mask = edge_watermark_mask(image)
+        self.assertIsNotNone(mask)
+        self.assertFalse(mask[:740].any())
+        self.assertTrue(mask[image[:, :, 0] == 230].all())
+
     def test_banner_above_large_white_margin(self):
         image = np.full((500, 500, 3), 255, np.uint8)
         image[275:310, 274:313] = (190, 95, 35)
@@ -295,3 +318,89 @@ class FooterBannerTests(unittest.TestCase):
         middle_row = cleaned[284].mean(axis=1)
         transition = int(np.argmax(middle_row[6:] - middle_row[:-6])) + 3
         self.assertAlmostEqual(transition, 224, delta=3)
+
+
+class PaleAddressTests(unittest.TestCase):
+    def test_faded_address_with_two_dots(self):
+        from contact_overlay import blue_corner_url_mask
+        image = np.full((600, 600, 3), 255, np.uint8)
+        cv2.putText(image, 'www.test.com', (380, 585), 0, .85,
+                    (210, 160, 125), 2, cv2.LINE_AA)
+        mask = blue_corner_url_mask(image)
+        self.assertIsNotNone(mask)
+        self.assertFalse(mask[:550].any())
+
+    def test_upper_caption_over_panel(self):
+        from contact_overlay import smooth_upper_caption
+        image = np.full((500, 500, 3), 255, np.uint8)
+        image[30:150, 300:440] = 45
+        image[60:95, 274:313] = (190, 95, 35)
+        self.assertIsNone(translucent_footer_banner(image))
+        image[60:95, 313:] = (188, 175, 170)
+        cv2.putText(image, "sample.example.com", (315, 86), 0, .50,
+                    (155, 80, 21), 1, cv2.LINE_AA)
+        bounds = translucent_footer_banner(image)
+        self.assertIsNotNone(bounds)
+        self.assertLess(bounds[1], 60)
+        result = image.copy()
+        image[60:95, 313:440] = 110
+        smooth_upper_caption(image, result, bounds)
+        self.assertTrue((result[70:90, 350:410] == 45).all())
+        np.testing.assert_array_equal(result[150:], image[150:])
+
+
+class DeviceEdgeTests(unittest.TestCase):
+    def test_parallel_edges_across_tile(self):
+        from contact_overlay import slanted_edges_cross_tile
+        image = np.full((320, 400, 3), 240, np.uint8)
+        bounds = (160, 210, 400, 270)
+        cv2.line(image, (100, 213), (220, 243), (25,)*3, 2)
+        self.assertFalse(slanted_edges_cross_tile(image, bounds))
+        cv2.line(image, (100, 231), (220, 261), (25,)*3, 2)
+        self.assertTrue(slanted_edges_cross_tile(image, bounds))
+        self.assertTrue(slanted_edges_cross_tile(image[:, ::-1], (0, 210, 240, 270)))
+
+
+class CrossingBannerTests(unittest.TestCase):
+    def test_stronger_machine_seam_inside_address(self):
+        from contact_overlay import footer_from_horizontal_edges
+        image = np.full((200, 1000, 3), 90, np.uint8)
+        image[65:136, 550:] = 180
+        image[120:136, 550:850] = 35
+        image[136:, 550:850] = 5
+        image[65:136, 550:621] = (150, 90, 60)
+        cv2.putText(image, 'www.example.com', (630, 112),
+                    0, 1.15, (110, 65, 45), 3, cv2.LINE_AA)
+        ink = (image[:, :, 0] > image[:, :, 2]).astype(np.uint8)
+        bounds = footer_from_horizontal_edges(image, ink, 800)
+        self.assertIsNotNone(bounds)
+        self.assertGreaterEqual(bounds[3], 936)
+
+
+class FooterDomainTests(unittest.TestCase):
+    def test_repair_only_isolated_domain(self):
+        from image_review import Word, repair_footer_domains
+
+        image = np.full((500, 500, 3), 255, np.uint8)
+        cv2.putText(image, "www.example.com", (180, 367), 0, 1, (90, 90, 90), 2)
+        box = (546, 1035, 834, 93)
+        with patch("image_review.read_words", return_value=[Word("CD771", 90, box)]):
+            self.assertIsNone(repair_footer_domains(image))
+        with patch("image_review.read_words", return_value=[Word("www.example.com", 90, box)]):
+            repaired = repair_footer_domains(image)
+            self.assertTrue(np.all(repaired == 255))
+            image[290:380, 200:245] = 30
+            self.assertIsNone(repair_footer_domains(image))
+
+    def test_dark_panel_requires_ocr_domain(self):
+        from image_review import Word, repair_tinted_domains
+
+        image = np.full((500, 500, 3), 30, np.uint8)
+        cv2.putText(image, "www.example.com", (180, 367), 0, 1, (30, 35, 48), 2)
+        box = (180, 340, 285, 40)
+        with patch("image_review.read_words", return_value=[Word("MODEL", 90, box)]):
+            self.assertIsNone(repair_tinted_domains(image))
+        with patch("image_review.read_words", return_value=[Word("www.example.com", 90, box)]):
+            repaired = repair_tinted_domains(image)
+            self.assertIsNotNone(repaired)
+            self.assertTrue(np.all(repaired == 30))
