@@ -18,12 +18,13 @@ import numpy as np
 from background import BackgroundEngineError, change_background
 from image_review import check_faint_text, compare_images
 from contact_overlay import (
+    recover_footer_silhouette,
     blue_corner_url_mask, footer_banner_mask, footer_text_residue, footer_tile_residue, guide_flat_footer_surface,
     has_aligned_glyphs, inset_contact_strip_mask, repair_translucent_footer, restore_translucent_strip, stripe_has_text,
     translucent_footer_banner,
 )
 from repeated_watermark import has_stamp_residue, remove_repeated_watermark, repeat_review_mask, stamp_blue_trace
-from text_watermark import retry_tiled_light_residue, text_watermark_mask, tiled_light_pattern, undo_light_overlay
+from text_watermark import pale_overlay_mask, retry_tiled_light_residue, text_watermark_mask, tiled_light_pattern, undo_light_overlay
 
 cv2.setNumThreads(1)
 MAX_REQUEST_BYTES = 15 * 1024 * 1024
@@ -785,7 +786,23 @@ def watermark_review_regions(review):
     ]
 
 
-def verify_watermark_output(original, result, template=None):
+def review_detector_output(original, result, marks, review):
+    """Check the final image without erasing product labels on a second pass."""
+    if original.shape != result.shape:
+        return False
+    try:
+        boxes = watermark_models.detect(result)
+    except Exception:
+        logging.exception("YOLO verification failed")
+        return False
+    changed = cv2.absdiff(original, result).max(axis=2) > 12
+    supported = (marks != 0) | changed
+    suspected = ((boxes != 0) & supported).astype(np.uint8) * 255
+    review |= cv2.resize(suspected, review.shape[::-1], interpolation=cv2.INTER_NEAREST)
+    return True
+
+
+def verify_watermark_output(original, result, template=None, *, check_yolo=False):
     """Check the final pixels and the original before an image can be saved."""
     marks = edge_watermark_mask(original)
     if marks is None:
@@ -809,6 +826,7 @@ def verify_watermark_output(original, result, template=None):
         if template_marks is not None:
             marks |= template_marks
     review, ocr_completed = compare_images(original, result, marks)
+    detector_ok = not check_yolo or review_detector_output(original, result, marks, review)
     fresh_scan, _ = review_watermark_mask(result, template, None)
     review |= cv2.resize(fresh_scan, review.shape[::-1], interpolation=cv2.INTER_NEAREST)
     repeated_logo = repeat_review_mask(original, result)
@@ -816,7 +834,7 @@ def verify_watermark_output(original, result, template=None):
         review |= cv2.resize(repeated_logo, review.shape[::-1], interpolation=cv2.INTER_NEAREST)
     faint_scan_completed = check_faint_text(result, review)
     regions = watermark_review_regions(review)
-    return regions, "review" if regions else "clear" if ocr_completed and faint_scan_completed else "unknown"
+    return regions, "review" if regions else "clear" if detector_ok and ocr_completed and faint_scan_completed else "unknown"
 
 
 def add_footer_review(review, original, result, banner):
@@ -862,7 +880,13 @@ def restore_footer_hybrid(image, banner, detections=None):
 
     mask = footer_mask(image, [banner])
     guided = guide_flat_footer_surface(result, mask, banner)
-    candidate = restore_with_lama(result, mask)
+    # Exclude the banner seam from the model context during resampling.
+    # Only copy generated pixels inside the original confirmed bounds.
+    pad = max(2, round((banner[3] - banner[1]) * .065))
+    context_mask = cv2.dilate(mask, np.ones((2 * pad + 1,) * 2, np.uint8))
+    candidate = restore_with_lama(result, context_mask)
+    if candidate is not None:
+        candidate[mask == 0] = image[mask == 0]
     if candidate is not None and not footer_residues(image, candidate, banner):
         if guided:
             record_engine("opencv")
@@ -1169,10 +1193,23 @@ def process_watermark(image, template, engine, brush_mask, detections):
                 repair_translucent_footer(restored, banner)
                 record_engine("opencv")
             elif engine == "hybrid":
-                restored = restore_footer_hybrid(restored, banner, detections)
+                previous = restored
+                restored = restore_footer_hybrid(previous, banner, detections)
+                recover_footer_silhouette(previous, restored, banner)
             else:
                 restored = restore_masked(restored, footer_mask(image, [banner]), engine)
             border_overlays = True
+    # A previous detector may have removed only part of a multi-region mark.
+    strokes = pale_overlay_mask(original, detections) if automatic else None
+    if strokes is not None:
+        # Keep bright glyphs from bleeding into LaMA context during resizing.
+        base = cv2.inpaint(restored, strokes, 3, cv2.INPAINT_NS)
+        candidate = restore_masked(base, strokes, engine)
+        # Reject invented high-contrast details on a smooth background.
+        agree = cv2.absdiff(candidate, base).max(axis=2) <= 10
+        restored = base.copy()
+        restored[agree] = candidate[agree]
+        border_overlays = True
     if mask is None and not border_overlays and not center_processed:
         return None, "none", None
     if engine == "hybrid" and "lama" not in processing_engines.get():
@@ -1309,7 +1346,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, encoded.tobytes(), "image/png")
             original = decode(payload["image"])
             if self.path == "/verify":
-                regions, status = verify_watermark_output(original, decode(payload["result"]))
+                regions, status = verify_watermark_output(
+                    original, decode(payload["result"]), check_yolo=True,
+                )
                 return self.reply(200, review=regions, review_status=status)
             engine = payload.get("engine") or "hybrid"
             if engine not in ("opencv", "lama", "iopaint", "hybrid"):
@@ -1318,7 +1357,9 @@ class Handler(BaseHTTPRequestHandler):
             brush = decode(payload["mask"], cv2.IMREAD_GRAYSCALE) if payload.get("mask") else None
             output, coverage, review = remove_watermark(original, template, engine, brush)
             result = cv2.imdecode(np.frombuffer(output, np.uint8), cv2.IMREAD_COLOR) if output else original
-            checked_regions, checked_status = verify_watermark_output(original, result, template)
+            checked_regions, checked_status = verify_watermark_output(
+                original, result, template, check_yolo=engine == "hybrid",
+            )
             review = list(dict.fromkeys(tuple(region) for region in [*(review or []), *checked_regions]))
             review_status = "review" if review else checked_status
             if output is None and (review_status != "clear" or payload.get("retain_clean") is True):

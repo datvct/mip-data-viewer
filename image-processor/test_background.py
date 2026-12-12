@@ -2,10 +2,24 @@ import unittest
 
 import numpy as np
 
-from background import change_background, recover_pale_foreground, trim_round_cast_shadow
+from background import change_background, recover_package, recover_pale_foreground, trim_round_cast_shadow
 
 
 class PaleForegroundTest(unittest.TestCase):
+    def test_preserves_close_up_package_only_with_confirmed_edges(self):
+        color = np.full((400, 400, 3), (140, 190, 220), np.uint8)
+        for y in range(400):
+            margin = max(0, 46 - y//6)
+            color[y, margin:400-margin] = 45 if y < 14 else 160
+        alpha = np.zeros((400, 400), np.uint8)
+        alpha[160:380, 70:330] = 255
+        fixed = recover_package(color, alpha)
+        self.assertEqual(fixed[70, 200], 255)
+        self.assertEqual(fixed[70, 5], 0)
+        self.assertEqual(fixed[5, 200], 0)
+        color[:, :55] = 160
+        np.testing.assert_array_equal(recover_package(color, alpha), alpha)
+
     def test_guided_background_excludes_objects_outside_selection(self):
         image = np.full((100, 140, 3), 245, dtype=np.uint8)
         image[35:70, 20:65] = 150

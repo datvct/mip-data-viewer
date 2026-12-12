@@ -9,6 +9,18 @@ from server import edge_watermark_mask, remove_watermark
 
 
 class FooterBannerTests(unittest.TestCase):
+    def test_recovers_attached_extension_but_not_detached_lettering(self):
+        from contact_overlay import recover_footer_silhouette
+        original = np.full((150, 250, 3), 255, np.uint8)
+        original[60:94, 120:146] = 55
+        original[94:108, 120:157] = 155
+        original[108:114, 180:225] = 155
+        result = original.copy()
+        result[94:] = 255
+        recover_footer_silhouette(original, result, (60, 90, 250, 130))
+        self.assertEqual(result[104, 152, 0], 55)
+        self.assertEqual(result[110, 190, 0], 255)
+
     def test_detects_blue_strip_even_when_it_is_darker_than_backdrop(self):
         image = np.full((500, 500, 3), (243, 248, 245), dtype=np.uint8)
         image[432:467, 274:313] = (190, 95, 35)

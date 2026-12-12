@@ -90,7 +90,7 @@ def change_background(image, background, engine="opencv", region=None):
             clipped[top:bottom, left:right] = opacity[top:bottom, left:right]
             opacity = clipped
     elif engine == "withoutbg" and region is None:
-        opacity = withoutbg_alpha(color)
+        opacity = recover_package(color, withoutbg_alpha(color))
         if not np.any(opacity > 127):
             raise ValueError("withoutBG chưa nhận diện được sản phẩm trong ảnh.")
     else:
@@ -251,3 +251,62 @@ def background_seeds(image):
         touching = np.unique(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])))
         mask[np.isin(labels, touching[touching != 0])] = cv2.GC_BGD
     return mask
+
+
+def package_side(lab, reference):
+    """Fit a long edge from the corner background into a close-up package."""
+    height, width = lab.shape[:2]
+    strip = lab[:, :width // 4].astype(np.float32) - reference
+    changed = (np.linalg.norm(strip[:, :, 1:], axis=2) > 11) | (abs(strip[:, :, 0]) > 48)
+    depth = np.argmax(changed, axis=1)
+    rows = np.flatnonzero((depth > 2) & (depth < width * .21))
+    if rows.size < .4 * height:
+        return None
+    slope, start = np.polyfit(rows, depth[rows], 1)
+    for _ in range(2):
+        keep = abs(depth[rows] - (slope * rows + start)) < max(4, width * .012)
+        rows = rows[keep]
+        if rows.size < height * .36:
+            return None
+        slope, start = np.polyfit(rows, depth[rows], 1)
+    if not (.04 * width < start < .22 * width and -.3 < slope < -.03):
+        return None
+    edge = start + slope * np.arange(height)
+    if edge[-1] > .03 * width:
+        return None
+    return np.maximum(0, edge)
+
+
+def recover_package(color, opacity):
+    """Recover a cropped trapezoid when the model kept only its inner label."""
+    height, width = opacity.shape
+    if min(height, width) < 160 or not .12 < opacity.mean()/255 < .58:
+        return opacity
+    if (opacity[:height//5] > 127).mean() > .08:
+        return opacity
+    lab = cv2.cvtColor(cv2.GaussianBlur(color, (5, 5), 0), cv2.COLOR_BGR2LAB)
+    sides = (lab, lab[:, ::-1])
+    refs = [np.median(side[:height//20, :width//50], axis=(0, 1)) for side in sides]
+    if np.linalg.norm(refs[0] - refs[1]) > 18:
+        return opacity
+    left, right = [package_side(side, ref) for side, ref in zip(sides, refs)]
+    if left is None or right is None:
+        return opacity
+    # Confirm that the foreground extends through the lower frame edge.
+    bottom = lab[-height//30:, width//5:-width//5].astype(float)
+    if (np.linalg.norm(bottom - refs[0], axis=2) < 35).mean() > .15:
+        return opacity
+    x = np.arange(width)
+    distance = np.minimum(x - left[:, None], width - 1 - x - right[:, None])
+    # Check the first horizontal seam across the top, above the printed label.
+    top = lab[:height//12, :, 0].astype(float)
+    cols = np.arange(int(left[0])+5, width-int(right[0])-5)
+    changes = abs(top[:, cols] - top[0, cols]) > 40
+    first = np.argmax(changes, axis=0)
+    if (first > 0).mean() < .8:
+        return opacity
+    slope, intercept = np.polyfit(cols, first, 1)
+    if (abs(first - slope*cols - intercept) < max(3, height*.008)).mean() < .8:
+        return opacity
+    distance = np.minimum(distance, np.arange(height)[:, None] - slope*x - intercept)
+    return np.clip((distance + 1) * 255, 0, 255).astype(np.uint8)

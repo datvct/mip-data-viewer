@@ -129,6 +129,22 @@ def check_structure(original, result, marks, review):
         retained = np.dot(old, new) / max(1, np.dot(old, old))
         if agreement >= .65 and retained >= .32:
             review[area][strokes] = 255
+    # Follow long equipment edges that enter and leave a translucent mark.
+    # An edge contained inside the mark may simply be watermark lettering.
+    if marks.any():
+        lines = cv2.HoughLinesP(before, 1, np.pi / 180, 30,
+                                minLineLength=45, maxLineGap=3)
+        if lines is not None:
+            for x0, y0, x1, y1 in lines[:, 0]:
+                if marks[y0, x0] or marks[y1, x1]:
+                    continue
+                count = max(abs(x1 - x0), abs(y1 - y0)) + 1
+                xs = np.rint(np.linspace(x0, x1, count)).astype(int)
+                ys = np.rint(np.linspace(y0, y1, count)).astype(int)
+                inside = (marks[ys, xs] != 0) & (before[ys, xs] != 0)
+                lost_line = inside & (after_soft[ys, xs] == 0)
+                if lost_line.sum() >= max(8, .45 * inside.sum()):
+                    review[ys[lost_line], xs[lost_line]] = 255
     # Check strong edges throughout the image, including regions the detector missed.
     protected = (marks == 0) & (original_gray < 215)
     lost = (before != 0) & (after_soft == 0) & protected

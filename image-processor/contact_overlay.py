@@ -946,3 +946,49 @@ def repair_text_band(pixels, mask):
     weight = np.clip((86 - change) / 55, 0, 1)[:, None]
     fallback[ys, xs] = np.rint(vertical * weight + fallback[ys, xs] * (1 - weight))
     pixels[covered] = fallback[covered]
+
+
+def recover_footer_silhouette(original, result, bounds):
+    """Recover dark extensions visible through a pale strip on a white surface."""
+    left, top, right, bottom = bounds
+    h = bottom - top
+    if h < 16 or bottom + 3 > len(original) or top < 3:
+        return
+    src = original[top:bottom, left:right]
+    dst = result[top:bottom, left:right]
+    if left == 0:
+        src, dst = src[:, ::-1], dst[:, ::-1]
+    # Exclude the separate colored logo tile.
+    src, dst = src[:, h:], dst[:, h:]
+    if src.shape[1] < h or np.median(src[-3:]) < 235:
+        return
+    pixels = src.astype(np.float32)
+    gray = gray_values(pixels)
+    steps = np.diff(gray[:h//3], axis=0)
+    support = (steps > 40) & (gray[:len(steps)] < 140)
+    seam = int(np.argmax(support.sum(axis=1)))
+    anchors = support[seam]
+    if anchors.sum() < max(4, h//5):
+        return
+    # Infer the transmission from the same surface on both sides of the seam.
+    band = pixels[seam+1:]
+    white = np.percentile(band[:3], 90, axis=(0, 1))
+    if white.min() < 225:
+        return
+    outside = np.median(pixels[:seam+1, anchors], axis=(0, 1))
+    inside = np.median(band[:3, anchors], axis=(0, 1))
+    gain = np.median((white - inside) / np.maximum(255 - outside, 1))
+    if not .25 < gain < .85:
+        return
+    # Blue URL strokes are more saturated than the underlying neutral surface.
+    solid = (gray_values(band) < 205) & (np.ptp(band, axis=2) < 21)
+    _, labels = cv2.connectedComponents(solid.astype(np.uint8))
+    seeds = np.unique(labels[0, anchors])
+    connected = np.isin(labels, seeds[seeds != 0])
+    target = dst[seam+1:]
+    lost = connected & (target.min(axis=2) > 205)
+    if lost.sum() >= max(4, h//5):
+        # Restore the complete connected extension, including the blurred base.
+        missing = np.isin(labels, np.unique(labels[lost]))
+        recovered = 255 + (band[missing] - white) / gain
+        target[missing] = np.clip(np.rint(recovered), 0, 255).astype(np.uint8)

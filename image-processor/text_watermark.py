@@ -125,8 +125,19 @@ def repeated_light_text(image):
     outside_columns = np.count_nonzero(strokes[:, :edge_columns]) + np.count_nonzero(strokes[:, -edge_columns:])
     if min(outside_rows, outside_columns) < .08 * count:
         return None
-    radius = max(1, round(min(height, width) / 220))
-    return cv2.dilate(strokes, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
+    return expand_repeated_strokes(strokes)
+
+
+def expand_repeated_strokes(strokes):
+    """Enforce the area budget on the actual mask sent to inpainting."""
+    radius = max(1, round(min(strokes.shape) / 220))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+    expanded = cv2.dilate(strokes, kernel)
+    # Repeated packaging can pass the sparse-pixel check, then merge into
+    # solid panels during dilation. Never reconstruct such a large area.
+    if np.count_nonzero(expanded) > .18 * expanded.size:
+        return None
+    return expanded
 
 
 def tiled_light_pattern(image):
@@ -395,3 +406,138 @@ def dark_overlay_text(image):
     add_centered_subtitle(mask, brightness, glyphs, row, glyph_height)
     radius = max(1, round(glyph_height / 12))
     return cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
+
+
+def pale_overlay_mask(image, detections):
+    """Recover faint white strokes in detector boxes on smooth margins."""
+    if detections is None:
+        return None
+    height, width = detections.shape
+    size = max(7, round(min(height, width) * .035)) | 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    mask = white_margin_strokes(image, detections, kernel)
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(detections)[2][1:]:
+        if w < 2 * h or w < width * .07 or h > height * .22:
+            continue
+        if y > height * .26 and y + h < height * .78:
+            continue
+        # A caption can sit immediately below a faint emblem.
+        top = max(0, y - w) if h < w * .28 and y < height * .3 else y
+        area = np.s_[top:y+h, x:x+w]
+        patch = image[area]
+        low = patch.min(axis=2)
+        base = cv2.morphologyEx(low, cv2.MORPH_OPEN, kernel)
+        contrast = cv2.subtract(low, base)
+        smooth = cv2.morphologyEx(base, cv2.MORPH_GRADIENT, kernel) < 32
+        if smooth.mean() < .7:
+            continue
+        bright = (patch.max(axis=2) >= 235) & (low >= 175) & smooth
+        ink = bright & (contrast >= 12)
+        # Require distributed evidence inside the actual detection.
+        ys, xs = np.nonzero(ink[y-top:])
+        if xs.size < 12 or np.ptp(xs) < w * .25 or np.ptp(ys) < 2:
+            continue
+        if top < y and ink[:y-top].sum() > 12:
+            ink |= bright & (contrast >= 7)
+        joined = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
+        expanded = cv2.dilate(joined, np.ones((7, 7), np.uint8))
+        # Holes inside a letter can cause LaMA to reconstruct the text.
+        contours, _ = cv2.findContours(expanded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(expanded, contours, -1, 1, cv2.FILLED)
+        nearby = cv2.dilate(expanded, kernel)
+        halo = (nearby != 0) & (low > 190) & (patch.max(axis=2) > 235)
+        expanded |= cv2.dilate(halo.astype(np.uint8), np.ones((5, 5), np.uint8))
+        mask[area][(expanded != 0) & (low > 145)] = 255
+    return mask if mask.any() else None
+
+
+def paired_contact_icons(rows):
+    """Find aligned round icons followed by two separate runs of bright text."""
+    height, width = rows.shape
+    mask = np.zeros_like(rows)
+    icons = []
+    for x, y, w, h, count in cv2.connectedComponentsWithStats(rows)[2][1:]:
+        if not (max(5, height * .012) <= h <= height * .05):
+            continue
+        if .7*h <= w <= 1.35*h and .22*w*h < count < .95*w*h:
+            icons.append(tuple(map(int, (x, y, w, h))))
+    icons.sort()
+    for index, first in enumerate(icons):
+        for other in range(index + 1, len(icons)):
+            if icons[other][0] - first[0] > .02 * height:
+                break
+            upper, lower = sorted((first, icons[other]), key=lambda box: box[1])
+            x, y, w, h = upper
+            a, b, c, d = lower
+            if not (h <= b-y <= 2.2*h and abs(a-x) <= .35*h
+                    and .7*h <= d <= 1.35*h and b+d >= .91*height):
+                continue
+            runs = []
+            for left, top, size, depth in ((x,y,w,h), (a,b,c,d)):
+                strip = rows[top:top+depth, left+size:]
+                positions = np.flatnonzero(strip.any(axis=0))
+                if not len(positions) or positions[0] > depth:
+                    break
+                gaps = np.flatnonzero(np.diff(positions) > depth)
+                end = positions[gaps[0]] if len(gaps) else positions[-1]
+                if end < max(4*depth, .1*width) or end > .7*width:
+                    break
+                if np.count_nonzero(positions <= end) < .45*end:
+                    break
+                runs.append(np.s_[top:top+depth, left:left+size+end+1])
+            if len(runs) == 2:
+                for area in runs:
+                    mask[area] = rows[area]
+                for left, top, size, depth in (upper, lower):
+                    mask[top:top+depth, left:left+size] = 1
+    return mask
+
+
+def white_margin_strokes(image, detections, kernel):
+    """Find paired contact lines and detached corner emblems on colored surfaces."""
+    height, width = detections.shape
+    low = image.min(axis=2)
+    spread = image.max(axis=2) - low
+    contrast = cv2.morphologyEx(low, cv2.MORPH_TOPHAT, kernel)
+    white = (low > 155) & (spread < 42) & (contrast > 20)
+    rows = white.astype(np.uint8)
+    rows[:int(.8 * height)] = 0
+    gap = max(5, width // 42)
+    joined = cv2.dilate(rows, np.ones((3, gap), np.uint8))
+    lines = []
+    for x, y, w, h, n in cv2.connectedComponentsWithStats(joined)[2][1:]:
+        if .13 * width < w < .75 * width and 4 <= h <= .06 * height and w > 4 * h:
+            lines.append((int(x), int(y), int(w), int(h)))
+    mask = paired_contact_icons(rows)
+    for x, y, w, h in lines:
+        for a, b, c, d in lines:
+            if not (h <= b-y <= 2.6*h and abs(a-x) <= gap):
+                continue
+            region = np.s_[y:b+d, min(x,a):max(x+w,a+c)]
+            if not detections[region].any():
+                continue
+            mask[region] = rows[region]
+    # Keep the halo of thin white ink even when antialiasing blends it
+    # into a dark surface. Do not extend the whole detector rectangle.
+    radius = max(1, round(min(height, width) / 220))
+    mask = cv2.dilate(mask, np.ones((2*radius+1,)*2, np.uint8))
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(detections)[2][1:]:
+        if y > height*.3 or min(x, width-x-w) > width*.16:
+            continue
+        if not (.06*width < w < .34*width and h < .32*height):
+            continue
+        pad = max(3, w//10)
+        area = np.s_[max(0,y-max(w-h,0)-pad):y+h+pad, max(0,x-pad):x+w+pad]
+        patch = image[area]
+        # Exclude printed labels and textured product surfaces.
+        base = cv2.morphologyEx(patch, cv2.MORPH_OPEN, kernel)
+        if np.max(np.ptp(np.percentile(base, (5,95), axis=(0,1)), axis=0)) > 26:
+            continue
+        if not white[y:y+h,x:x+w].any():
+            continue
+        ink = (contrast[area] > 10) & (low[area] > 135)
+        yy, xx = np.nonzero(ink)
+        if xx.size < 15 or np.ptp(xx) < .4*w or np.ptp(yy) < .4*w:
+            continue
+        mask[area] |= cv2.dilate(ink.astype(np.uint8), np.ones((5,5), np.uint8))
+    return mask * 255

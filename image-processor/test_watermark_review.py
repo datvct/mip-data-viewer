@@ -81,6 +81,92 @@ class WatermarkReviewTests(unittest.TestCase):
             self.assertTrue(check_faint_text(image, review))
         self.assertEqual(cv2.boundingRect(review), (6, 56, 101, 13))
 
+    def test_dilation_cannot_merge_repeated_product_labels(self):
+        from text_watermark import expand_repeated_strokes
+        strokes = np.zeros((640, 640), np.uint8)
+        for x in (40, 240, 440):
+            strokes[180:500:7, x:x+150] = 255
+        self.assertLess(np.count_nonzero(strokes), .18 * strokes.size)
+        self.assertIsNone(expand_repeated_strokes(strokes))
+        strokes[245:] = 0
+        self.assertIsNotNone(expand_repeated_strokes(strokes))
+
+    def test_contact_icons_over_product_edge_without_yolo_box(self):
+        image = np.full((440, 440, 3), (49, 75, 114), np.uint8)
+        image[:407, 46:250] = (165, 190, 211)
+        image[407:411, 46:250] = 15
+        white = (255, 255, 255)
+        for y, label in [(404, "0123 456 789 - 0123 456 789"), (421, "example.org")]:
+            cv2.circle(image, (34, y), 6, white, 1, cv2.LINE_AA)
+            cv2.putText(image, label, (44, y+3), cv2.FONT_HERSHEY_SIMPLEX,
+                        .34, white, 1, cv2.LINE_AA)
+        boxes = np.zeros(image.shape[:2], np.uint8)
+        mask = server.pale_overlay_mask(image, boxes)
+        self.assertIsNotNone(mask)
+        self.assertTrue(mask[401:408, 110:165].any())
+        self.assertTrue(mask[417:426, 45:90].any())
+        self.assertFalse(mask[:390].any())
+        image[414:] = (49, 75, 114)
+        self.assertIsNone(server.pale_overlay_mask(image, boxes))
+
+    def test_separate_white_emblem_and_contact_rows(self):
+        image = np.full((450, 450, 3), (95, 145, 120), np.uint8)
+        image[320:] = (42, 73, 100)
+        image[120:417, 80:270] = (155, 185, 200)
+        white = (245, 245, 245)
+        cv2.ellipse(image, (370, 58), (24, 34), 0, 0, 360, white, 1)
+        for text, pos in [("EXAMPLE", (329, 108)),
+                          ("0123 456 789", (34, 415)),
+                          ("example.org", (34, 433))]:
+            cv2.putText(image, text, pos, cv2.FONT_HERSHEY_SIMPLEX,
+                        .46, white, 1, cv2.LINE_AA)
+        boxes = np.zeros(image.shape[:2], np.uint8)
+        boxes[20:115, 320:420] = 255
+        boxes[400:441, 25:180] = 255
+        mask = server.pale_overlay_mask(image, boxes)
+        self.assertIsNotNone(mask)
+        self.assertTrue(mask[24, 370])
+        self.assertTrue(mask[405:416].any())
+        self.assertTrue(mask[425:435].any())
+        self.assertFalse(mask[120:395].any())
+
+    def test_pale_caption_can_seed_mask_without_covering_product(self):
+        image = np.full((400, 500, 3), (185, 210, 242), np.uint8)
+        cv2.putText(image, "example.com", (230, 370),
+                    cv2.FONT_HERSHEY_SIMPLEX, .7, (245, 250, 255), 2)
+        image[50:95, 210:330] = (30, 40, 210)
+        detections = np.zeros(image.shape[:2], np.uint8)
+        detections[340:390, 220:420] = 255
+        detections[50:95, 210:330] = 255
+        mask = server.pale_overlay_mask(image, detections)
+        self.assertIsNotNone(mask)
+        self.assertTrue(mask[350:375].any())
+        self.assertFalse(mask[:300].any())
+        self.assertIsNone(server.pale_overlay_mask(image, None))
+
+    def test_second_scan_ignores_unrelated_product_label(self):
+        image = np.zeros((120, 200, 3), np.uint8)
+        marks = np.zeros(image.shape[:2], np.uint8)
+        marks[90:110, 100:180] = 255
+        boxes = marks.copy()
+        boxes[20:50, 30:60] = 255
+        review = np.zeros_like(marks)
+        with patch.object(server.watermark_models, "detect", return_value=boxes):
+            self.assertTrue(server.review_detector_output(image, image, marks, review))
+        np.testing.assert_array_equal(review, marks)
+
+    def test_lost_product_edge_inside_banner(self):
+        from image_review import check_structure
+        original = np.zeros((140, 220, 3), np.uint8)
+        original[70:] = 200
+        result = original.copy()
+        result[60:80, 80:140] = 0
+        marks = np.zeros(original.shape[:2], np.uint8)
+        marks[60:80, 80:140] = 255
+        review = np.zeros_like(marks)
+        check_structure(original, result, marks, review)
+        self.assertTrue(review[68:72, 90:130].any())
+
     def test_verification_cannot_pass_when_third_check_fails(self):
         image = np.full((160, 280, 3), 255, dtype=np.uint8)
         with patch("image_review.read_words", side_effect=[[], None]):
