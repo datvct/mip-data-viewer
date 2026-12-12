@@ -18,15 +18,26 @@ def blue_corner_url_mask(image, alpha=None):
     )
     # A blue housing can join the letters into one oversized component.
     # Retry with stronger chroma separation while retaining the URL checks.
+    mask = None
     for threshold in (20, 40):
         ink = (candidates & (blue_bias >= threshold)).astype(np.uint8)
-        mask = _address_lines(ink, height, start, alpha, red, green, blue, threshold)
+        mask = _address_lines(ink, height, start, alpha, threshold, channels=(red, green, blue))
         if mask is not None:
-            return mask
-    return None
+            break
+    # Cropping and padding can move the URL away from the corner. Only
+    # consider inset, faint lettering if it is isolated on a light margin.
+    hue, saturation, value = cv2.split(cv2.cvtColor(image, cv2.COLOR_BGR2HSV))
+    ink = ((hue >= 95) & (hue <= 135) & (saturation >= 22)
+           & (value >= 165)).astype(np.uint8)
+    if not ink.any():
+        return mask
+    extra = _address_lines(ink, height, 0, None, 0, lightness=image.min(axis=2))
+    if mask is None:
+        return extra
+    return mask if extra is None else cv2.bitwise_or(mask, extra)
 
 
-def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
+def _address_lines(ink, height, start, alpha, threshold, *, channels=None, lightness=None):
     width = ink.shape[1]
     # Separate lettering touching a similarly coloured case before grouping.
     # Vertical runs taller than any accepted word belong to the background.
@@ -36,10 +47,26 @@ def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
                                  borderType=cv2.BORDER_CONSTANT, borderValue=0)
     ink = cv2.subtract(ink, long_runs)
     _, _, components, _ = cv2.connectedComponentsWithStats(ink)
-    join = max(5, (width // 62) | 1)
-    grouped = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, join), np.uint8))
-    _, _, lines, _ = cv2.connectedComponentsWithStats(grouped)
+    # Slanted strokes can leave a wide gap before a baseline dot.
+    # Join only for locating lines, keeping the original ink for removal.
     mask = np.zeros((height, width), dtype=np.uint8)
+    for divisor in (62, 32):
+        join = max(5, (width // divisor) | 1)
+        grouped = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, join), np.uint8))
+        _, _, lines, _ = cv2.connectedComponentsWithStats(grouped)
+        _mark_address_lines(mask, lines, ink, start, alpha, components, channels, lightness)
+        if mask.any():
+            break
+    if mask.any():
+        padding = max(3 if threshold > 20 else 2, round(width / 260))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * padding + 1,) * 2)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 3*padding+1), np.uint8))
+        return cv2.dilate(mask, kernel) * 255
+    return None
+
+
+def _mark_address_lines(mask, lines, ink, start, alpha, components, channels, lightness):
+    height, width = mask.shape
     for x, y, w, h, _ in lines[1:]:
         at_corner = x <= .09 * width or x + w >= .91 * width
         translucent = False
@@ -49,11 +76,28 @@ def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
             translucent = (values.size > 0 and np.median(values) < 210
                            and start + y > .88 * height)
         min_height = max(6, w / 24)
-        if not ((at_corner or translucent) and .19 * width <= w <= .60 * width
+        isolated = lightness is not None
+        if not ((at_corner or translucent or isolated)
+                and (.10 if isolated else .19) * width <= w <= .60 * width
                 and min_height <= h <= .071 * height
                 and w >= 7 * h):
             continue
-        baseline_slack = .34 if translucent else .18
+        if isolated:
+            pad = max(3, h // 3)
+            region = lightness[max(0, y-pad):y+h+pad, max(0, x-pad):x+w+pad]
+            # Exclude product panels and multi-line labels.
+            if (region < 225).mean() > .35 or region.min() < 90:
+                continue
+            surround = (ink[y:y+h, x:x+w] == 0)
+            if not surround.any() or np.percentile(
+                lightness[y:y+h, x:x+w][surround], 5
+            ) < 235:
+                continue
+            glyphs = sum(1 for cx, cy, cw, ch, _ in components[1:]
+                         if x <= cx < x+w and y <= cy < y+h and ch >= .5*h)
+            if glyphs < 6:
+                continue
+        baseline_slack = .34 if translucent or isolated else .18
         dots = [
             (dot_x, dot_y + dot_h)
             for dot_x, dot_y, dot_w, dot_h, area in components[1:]
@@ -66,6 +110,9 @@ def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
                    for a, ay in dots for b, by in dots):
             continue
         mask[start + y:start + y + h, x:x + w] = ink[y:y + h, x:x + w]
+        if isolated:
+            continue
+        red, green, blue = channels
         # Warm packaging can neutralize the first or last blue character.
         # Follow a nearby dark stroke only at the confirmed text baseline.
         for a, b in ((max(0, x-h), x), (x+w, min(width, x+w+h))):
@@ -93,12 +140,6 @@ def _address_lines(ink, height, start, alpha, red, green, blue, threshold):
                 if (gap <= h*.2 and .4*h < ch < .94*h and cy+ch >= .8*h
                         and .15*h < cw and area < .94*cw*ch):
                     mask[start+y+h//4:start+y+h, a+cx:a+cx+cw+h//2] = 1
-    if mask.any():
-        padding = max(3 if threshold > 20 else 2, round(width / 260))
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * padding + 1,) * 2)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 3*padding+1), np.uint8))
-        return cv2.dilate(mask, kernel) * 255
-    return None
 
 
 def inset_contact_strip_mask(image):
@@ -249,6 +290,37 @@ def translucent_footer_banner(image):
     return None
 
 
+def pale_margin_banner(footer, start):
+    """Separate a faded tile from a touching dark product or shadow."""
+    height, width = footer.shape[:2]
+    tint = footer[:, :, 0].astype(np.int16) - footer[:, :, 2]
+    size = max(3, round(width * .014))
+    kernel = np.ones((size, size), np.uint8)
+    for level in (12, 16, 9, 22):
+        ink = ((tint >= level) & (footer[:, :, 2] > 125)).astype(np.uint8)
+        tiles = cv2.morphologyEx(ink, cv2.MORPH_OPEN, kernel)
+        for x, y, w, h, count in cv2.connectedComponentsWithStats(tiles)[2][1:]:
+            if not (.035*width <= h <= .1*width and .72*h <= w <= 1.4*h
+                    and count > .65*w*h and y > 0 and y+h < height):
+                continue
+            for left, right in ((x+w, width), (0, x)):
+                length = right-left
+                if not 3*h <= length <= 8*h:
+                    continue
+                area = np.s_[y:y+h, left:right]
+                if np.median(footer[area]) < 232:
+                    continue
+                for contrast in (10, 12, 15, 19, 24):
+                    letters = (tint[area] >= contrast).astype(np.uint8)
+                    span = aligned_glyph_span(letters, h, length)
+                    if span and span[1]-span[0] >= .72*length:
+                        pad = max(2, round(h*.08))
+                        return (max(0, min(x, left)-pad), start+y-pad,
+                                min(width, max(x+w, right)+pad),
+                                start+min(height, y+h+pad))
+    return None
+
+
 def _find_banner(image, start, strict=False):
     height, width = image.shape[:2]
     footer = image[start:]
@@ -298,6 +370,9 @@ def _find_banner(image, start, strict=False):
         if banner is not None:
             return banner
     banner = footer_from_horizontal_edges(footer, ink, start)
+    if banner is not None:
+        return banner
+    banner = pale_margin_banner(footer, start)
     if banner is not None:
         return banner
     # A faint blue overlay on warm wood can appear almost neutral after blending.
@@ -1283,3 +1358,154 @@ def slanted_edges_cross_tile(image, bounds):
                     return True
             crossings.append((slope, level))
     return False
+
+
+def small_margin_strokes(image):
+    """Find compressed blue text where JPEG merges the dots into letters."""
+    height, width = image.shape[:2]
+    if width > 650:
+        return None
+    start = int(height * .66)
+    band = image[start:]
+    tint = cv2.subtract(band[:, :, 0], band[:, :, 2])
+    ink = (tint > 18).astype(np.uint8)
+    joined = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))
+    gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(joined)[2][1:]:
+        if not (5 <= h <= max(14, width * .06) and 7*h <= w <= 21*h and w > width*.18
+                and (x < .07*width or x+w > .93*width) and y+h+3 < len(gray)):
+            continue
+        region = np.s_[y:y+h, x:x+w]
+        below = gray[y+h+1:y+h+4, x:x+w]
+        background = np.median(below)
+        line = gray[region]
+        dark = background < 35
+        if dark:
+            # Require a flat margin and a clear gap above the text so that
+            # blue markings on the instrument are not included in the repair.
+            if (y < 1 or np.percentile(below, 95) > background + 12
+                    or np.percentile(gray[y, x:x+w], 90) > background + 18
+                    or line.max() > background + 110):
+                continue
+            strokes = (line > background + 24) & (tint[region] > 10)
+        elif background >= 235:
+            strokes = (line < 220) & (line > 115) & (tint[region] > 10)
+        else:
+            # Compare against each column of the surrounding surface. Only
+            # interpolate when both sides agree and the text has many strokes.
+            if y < 3:
+                continue
+            above = gray[y-3:y, x:x+w]
+            top = np.median(above, axis=0)
+            bottom = np.median(below, axis=0)
+            if (np.percentile(np.abs(top-bottom), 95) > 18
+                    or np.std(top) > 16 or np.std(bottom) > 16):
+                continue
+            contrast = np.abs(line - np.linspace(top, bottom, h))
+            bias = np.median(tint[y-3:y, x:x+w], axis=0)
+            strokes = (contrast > 16) & (tint[region] > bias + 9)
+            transitions = np.sum(np.diff(strokes.astype(int), axis=1) > 0, axis=1)
+            if (np.percentile(contrast, 99) > 100
+                    or np.count_nonzero(transitions >= 9) < max(2, h//4)
+                    or strokes.any(axis=0).mean() < .35):
+                continue
+            result = np.zeros((height, width), np.uint8)
+            result[start+y:start+y+h, x:x+w] = 255
+            return result
+        if np.max(np.sum(np.diff(strokes.astype(int), axis=1) > 0, axis=1)) < 9:
+            continue
+        mask = np.zeros_like(gray)
+        mask[region] = strokes
+        mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+        if dark:
+            mask[region] |= (tint[region] > 10).astype(np.uint8)
+            mask[:y] = 0
+        else:
+            mask[gray < 115] = 0
+        result = np.zeros((height, width), np.uint8)
+        result[start:] = mask * 255
+        return result
+    return None
+
+
+def compressed_url_mask(image):
+    """Recover small www addresses when JPEG chroma merges adjacent glyphs."""
+    height, width = image.shape[:2]
+    if min(height, width) > 800:
+        return None
+    blue, green, red = cv2.split(image.astype(np.int16))
+    ink = (blue - np.maximum(green, red) > 28).astype(np.uint8)
+    join = max(5, width // 32) | 1
+    groups = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, join), np.uint8))
+    mask = np.zeros_like(ink)
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(groups)[2][1:]:
+        if not (5 <= h <= 20 and 7*h <= w <= 19*h and w >= width*.15
+                and area > w*h*.45):
+            continue
+        roi = np.s_[y:y+h, x:x+w]
+        gray = cv2.cvtColor(image[roi], cv2.COLOR_BGR2GRAY)
+        strokes = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((5, 5), np.uint8))
+        # At thumbnail scale a JPEG halo can join a dot to its neighbour.
+        tiny = h <= 6
+        letters = (strokes > (40 if tiny else 30)).astype(np.uint8)
+        stats = cv2.connectedComponentsWithStats(letters)[2][1:]
+        if sum(ch >= h*.5 for _, _, _, ch, _ in stats) < 7:
+            continue
+        dots = [cx for cx, cy, cw, ch, _ in stats
+                if cy+ch >= h*.8 and max(cw, ch) <= max(2, h*.35)]
+        if not any(.58*w < d < .85*w for d in dots):
+            continue
+        # A baseline dot following three repeating glyphs distinguishes
+        # a web address from a blue instrument panel or model number.
+        for d in dots:
+            if not .15*w < d < .4*w:
+                continue
+            pitch = round(d / 3)
+            prefix = strokes[:, :2*pitch]
+            shifted = strokes[:, pitch:3*pitch]
+            if prefix.std() < 10 or shifted.std() < 10:
+                continue
+            if cv2.matchTemplate(prefix, shifted, cv2.TM_CCOEFF_NORMED)[0, 0] > (.6 if tiny else .45):
+                mask[roi] = ink[roi]
+                break
+    if mask.any():
+        # JPEG ringing extends above and below the compressed blue band.
+        return cv2.dilate(mask, np.ones((11, 7), np.uint8)) * 255
+    return None
+
+
+def outlined_domain_mask(image, detections):
+    """Confirm wide YOLO boxes with white outlines and aligned domain dots."""
+    if detections is None:
+        return None
+    height, width = image.shape[:2]
+    result = np.zeros((height, width), np.uint8)
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(detections)[2][1:]:
+        if not (.45*width < w and .04*height < h < .24*height and w > 4*h):
+            continue
+        patch = image[y:y+h, x:x+w]
+        bright = (patch.min(axis=2) > 185).astype(np.uint8)
+        _, ids, stats, _ = cv2.connectedComponentsWithStats(bright)
+        dots = [(a, b+d) for a, b, c, d, n in stats[1:]
+                if .08*h < min(c,d) <= max(c,d) < .2*h
+                and .35*c*d < n < .85*c*d and .45*h < b+d < .85*h]
+        if not any(.22*w < j-i < .75*w and abs(u-v) < .06*h
+                   for i,u in dots for j,v in dots):
+            continue
+        radius = max(2, round(h*.105))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+        outlines = bright.copy()
+        for index, (a,b,c,d,n) in enumerate(stats[1:], 1):
+            if b == 0 or b+d == h or n < radius:
+                outlines[ids == index] = 0
+        if outlines.sum() < .04*w*h:
+            continue
+        baseline = int(np.median([v for _, v in dots]))
+        # Outline strokes can be connected to the white backdrop at either end.
+        edges = bright & cv2.dilate((patch.max(axis=2) < 165).astype(np.uint8), kernel)
+        edges[:max(0, baseline-round(.55*h))] = 0
+        edges[baseline+1:] = 0
+        mask = cv2.dilate(outlines | edges, kernel)
+        mask[cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:,:,1] > 145] = 0
+        result[y:y+h, x:x+w] = mask * 255
+    return result if result.any() else None

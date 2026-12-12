@@ -19,7 +19,7 @@ from background import BackgroundEngineError, change_background
 from image_review import check_faint_text, compare_images, repair_footer_domains, repair_tinted_domains
 from contact_overlay import (
     matching_footer_logos, retain_print_under_tile, recover_footer_silhouette, preserve_strip_details,
-    blue_corner_url_mask, footer_banner_mask, footer_text_residue, footer_tile_residue, guide_flat_footer_surface,
+    compressed_url_mask, outlined_domain_mask, small_margin_strokes, blue_corner_url_mask, footer_banner_mask, footer_text_residue, footer_tile_residue, guide_flat_footer_surface,
     has_aligned_glyphs, inset_contact_strip_mask, repair_translucent_footer, restore_translucent_strip, stripe_has_text,
     translucent_footer_banner, smooth_upper_caption, slanted_edges_cross_tile,
 )
@@ -1201,6 +1201,7 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None, source=N
 
 def process_watermark(image, template, engine, brush_mask, detections, source):
     original = image
+    small_text = None
     automatic = template is None and brush_mask is None
     url = blue_corner_url_mask(image, source[:, :, 3]) if automatic and source is not None else None
     promotion = corner_promotion_mask(image) if automatic else None
@@ -1235,12 +1236,29 @@ def process_watermark(image, template, engine, brush_mask, detections, source):
     else:
         # A clipped shape elsewhere in the photo may be a sign or part of a device.
         mask = edge_watermark_mask(image, require_margin=banner is not None)
-        mask = refine_strokes(image, mask, detections)
+        if mask is None and banner is None:
+            small_text = small_margin_strokes(image)
+            mask = small_text
+        if small_text is None:
+            mask = refine_strokes(image, mask, detections)
         if url is not None:
             mask = url if mask is None else cv2.bitwise_or(mask, url)
 
+    outlined = outlined_domain_mask(image, detections) if automatic else None
+    if automatic and outlined is None:
+        outlined = compressed_url_mask(image)
+    joint_banner = outlined is not None and banner is not None
+    if outlined is not None:
+        if joint_banner:
+            outlined |= footer_mask(image, [banner])
+        if mask is not None:
+            outlined |= mask
+        mask = outlined
+
     if mask is None:
         restored = image.copy()
+    elif outlined is not None:
+        restored = restore_masked(image, mask, engine)
     elif automatic:
         restored = restore_flat_edges(image, mask, engine)
     else:
@@ -1257,7 +1275,7 @@ def process_watermark(image, template, engine, brush_mask, detections, source):
                 layer[top:bottom, left:right] = 0
         restored = undo_light_overlay(restored, opacity, predicted)
     stamp = remove_repeated_watermark(image, restored, mask) if automatic and tiled is None else None
-    center_processed = stamp is not None or tiled is not None
+    center_processed = outlined is not None or stamp is not None or tiled is not None
     if center_processed:
         record_engine("opencv")
     if automatic and not center_processed:
@@ -1277,7 +1295,7 @@ def process_watermark(image, template, engine, brush_mask, detections, source):
             if footer is not None:
                 restored = restore_masked(restored, footer, engine)
                 border_overlays = True
-        if banner is not None:
+        if banner is not None and not joint_banner:
             if engine == "opencv":
                 repair_translucent_footer(restored, banner)
                 record_engine("opencv")
@@ -1319,6 +1337,27 @@ def process_watermark(image, template, engine, brush_mask, detections, source):
         restored = complete_opencv_repair(original, restored, detections)
         if "lama" not in processing_engines.get() and np.any(original != restored):
             raise WatermarkModelError("Không chạy được LaMA để phục hồi ảnh.")
+    if small_text is not None:
+        # Remove JPEG colour bleed without widening the inpainted area.
+        nearby = cv2.dilate(small_text, np.ones((5, 5), np.uint8)) != 0
+        blue, green, red = cv2.split(restored)
+        spill = nearby & (blue > red) & (blue > green)
+        x, y, w, h = cv2.boundingRect(small_text)
+        backdrop = original[y+h:y+h+3, x:x+w]
+        if y >= 3 and np.all(small_text[y:y+h, x:x+w]):
+            above = np.median(original[y-3:y, x:x+w], axis=0)
+            below = np.median(backdrop, axis=0)
+            base = cv2.GaussianBlur(np.linspace(above, below, h), (9, 1), 2)
+            if y >= h:
+                sample = original[y-h:y, x:x+w].astype(np.float32)
+                texture = sample - cv2.GaussianBlur(sample, (5, 5), 1)
+                base += np.clip(texture, -3, 3)
+            restored[y:y+h, x:x+w] = np.rint(base.clip(0, 255))
+        elif backdrop.size and np.percentile(backdrop, 95) < 45:
+            # Use the measured margin colour to avoid bleeding from nearby feet.
+            restored[small_text != 0] = np.median(backdrop, axis=(0, 1))
+        else:
+            restored[spill] = green[spill, None]
     tiled_residue = None
     if tiled is not None:
         restored, tiled_residue = retry_tiled_light_residue(restored, *tiled)
