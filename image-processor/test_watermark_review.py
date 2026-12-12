@@ -14,6 +14,21 @@ from text_watermark import retry_tiled_light_residue, tiled_light_pattern, tiled
 
 
 class WatermarkReviewTests(unittest.TestCase):
+    def test_large_corner_sale_seal_preserves_red_controls(self):
+        image = np.full((500, 500, 3), 255, np.uint8)
+        red = (0, 0, 220)
+        cv2.circle(image, (80, 85), 70, red, -1)
+        cv2.circle(image, (420, 85), 70, red, -1)
+        self.assertIsNone(server.red_corner_stamp_mask(image))
+        cv2.circle(image, (80, 85), 57, (255, 255, 255), 4)
+        cv2.putText(image, "SALE", (42, 94), cv2.FONT_HERSHEY_SIMPLEX,
+                    .9, (255, 255, 255), 3)
+        for source in (image, cv2.flip(image, 1)):
+            mask = server.red_corner_stamp_mask(source)
+            self.assertIsNotNone(mask)
+            self.assertEqual(np.count_nonzero(mask[85, [80, 420]]), 1)
+            self.assertTrue(mask[85, 80 if source is image else 419])
+
     def test_retaining_verified_original_returns_lossless_webp(self):
         original = np.full((16, 16, 4), 255, dtype=np.uint8)
         original[:, :8, 3] = 64

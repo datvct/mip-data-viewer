@@ -264,6 +264,15 @@ export const imageToolsTemplate = `<div class="mip-image-tools">
         <button id="keep-cancel" type="button" hidden>Hủy khoanh</button>
       </div>
       <label id="background-brush-size-control" hidden>Cỡ cọ <input id="background-brush-size" type="range" min="4" max="100" value="24"></label>
+      <div class="actions" id="correction-controls" hidden>
+        <select id="correction-action" aria-label="Cách xử lý vùng tô">
+          <option value="erase">Xóa watermark</option>
+          <option value="keep">Khôi phục từ ảnh gốc</option>
+        </select>
+        <label><input id="remember-correction" type="checkbox"> Lưu mẫu trên máy này</label>
+        <button id="use-correction" type="button" hidden>Dùng vùng tô gợi ý</button>
+        <button id="forget-corrections" type="button">Xóa mẫu đã học</button>
+      </div>
       <button id="brush-apply" type="button" hidden disabled>Xử lý vùng đã tô</button>
       <button id="review-toggle" type="button" hidden>Ẩn vùng nghi còn dấu</button>
     </div>

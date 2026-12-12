@@ -439,6 +439,23 @@ def badges_with_neutral_lower_frame(image):
         yield np.s_[y - halo:bottom + halo, x - halo:right + halo]
 
 
+def round_sale_seal(ink, white):
+    """Require a light circular inset and lettering inside a red outer rim."""
+    h, w = ink.shape
+    y, x = np.ogrid[:h, :w]
+    radius = np.hypot((2*x+1-w)/w, (2*y+1-h)/h)
+    center = radius < .6
+    if not .08 < white[center].mean() < .55 or ink[center].mean() < .35:
+        return False
+    for r in np.arange(.66, .89, .01):
+        ring = abs(radius-r) < .02
+        if (ring.any() and white[ring].mean() > .48
+                and ink[abs(radius-r+.08) < .03].mean() > .75
+                and ink[abs(radius-r-.08) < .03].mean() > .65):
+            return True
+    return False
+
+
 def red_corner_stamp_mask(image):
     """Find a red seal on a light corner even when it touches the product."""
     height, width = image.shape[:2]
@@ -456,6 +473,16 @@ def red_corner_stamp_mask(image):
     margin = 3 * radius
     for index, (x, y, w, h, _) in enumerate(stats[1:], 1):
         right, bottom = x + w, y + h
+        if (max(36, .12*width) <= w <= .34*width and .86 <= h/w <= 1.14
+                and min(x, width-right) <= .09*width and y <= .12*height
+                and bottom < top and y >= margin):
+            area = np.s_[y:bottom, x:right]
+            if (white[y-margin:y, x:right].mean() > .9
+                    and round_sale_seal(red[area], white[area])):
+                component = (labels[area] == index).astype(np.uint8)
+                hull = cv2.convexHull(cv2.findNonZero(component))
+                cv2.fillConvexPoly(mask[area], hull, 255)
+                continue
         on_left = right <= .23 * width
         if not ((on_left or x >= .77 * width) and .085 * height <= y <= .24 * height
                 and bottom < top and .08 * width <= w <= .20 * width and .70 <= h / w <= 1.15

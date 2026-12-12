@@ -1,3 +1,4 @@
+import { remember, suggestion, forget, restoreOriginal } from './correction-memory.js';
 import { base64, downloadImage, processBackground, processImage } from './api.js';
 import { prepareImage } from './image-source.js';
 import { applyBrand } from './brand.js';
@@ -38,6 +39,10 @@ export function mountImageEditor($, {
   const downloadLink = $("download");
   const brush = $("brush");
   const brushToggle = $("brush-toggle");
+  const action = $("correction-action");
+  const rememberCorrection = $("remember-correction");
+  const useCorrection = $("use-correction");
+  let recommended;
   const brushApply = $("brush-apply");
   const backgroundBrush = $("background-brush-toggle");
   const brushSize = $("background-brush-size");
@@ -148,6 +153,9 @@ export function mountImageEditor($, {
     const restorePreview = !brush.hidden && brushMode === "watermark";
     brushMode = strokePointer = undefined;
     brush.hidden = brushApply.hidden = true;
+    $("correction-controls").hidden = true;
+    recommended = undefined;
+    rememberCorrection.checked = false;
     $("background-brush-size-control").hidden = true;
     backgroundBrush.setAttribute("aria-pressed", "false");
     backgroundBrush.textContent = "Cọ xóa nền";
@@ -214,7 +222,7 @@ export function mountImageEditor($, {
       : { brand: getBrand(), logoId: activeBrandLogoId() };
   }
 
-  async function runSingle(source, mask) {
+  async function runSingle(source, mask, recovered) {
     if (isBusy()) return;
     const current = currentResultBrand();
     const previous = current ?? (logoSettings.hidden ? lastResultBrand : undefined);
@@ -262,7 +270,9 @@ export function mountImageEditor($, {
       let feedback = "";
       if (usesWatermark() || mask) {
         singleStatus.textContent = "Đang xử lý ảnh và kiểm tra dấu còn sót…";
-        const output = await processImage(working, { engine: getEngine(), mask });
+        const output = recovered
+          ? { image: recovered, regions: reviewRegions, message: "Đã khôi phục vùng tô từ ảnh gốc." }
+          : await processImage(working, { engine: getEngine(), mask });
         feedback = output.message;
         if (output.image) {
           working = output.image;
@@ -386,6 +396,16 @@ export function mountImageEditor($, {
     try { await target.decode(); } catch { return; }
     if (!isBusy() && usesWatermark() && startBrush("watermark", target)) {
       brushToggle.textContent = "Hủy tô";
+      $("correction-controls").hidden = false;
+      action.value = "erase";
+      action.options[1].disabled = !watermarkResult;
+      useCorrection.hidden = true;
+      try {
+        recommended = suggestion(originalImage);
+        useCorrection.hidden = !recommended || (recommended.action === "keep" && !watermarkResult);
+      } catch {
+        singleStatus.textContent = "Không đọc được mẫu đã lưu trên trình duyệt.";
+      }
       if (watermarkResult) paintRegions(reviewRegions, null);
     }
   });
@@ -467,13 +487,65 @@ export function mountImageEditor($, {
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
     brush.addEventListener(event, finishStroke);
   }
-  brushApply.addEventListener("click", () => brush.toBlob(async (mask) => {
+  useCorrection.addEventListener("click", async () => {
+    const sample = recommended;
+    if (!sample || isBusy()) return;
+    const preview = new Image();
+    preview.src = sample.mask;
     try {
-      if (mask && original) await runSingle(original, await base64(mask, 512 * 1024));
+      await preview.decode();
+      if (recommended !== sample || isBusy()) return;
+      clearStroke();
+      brush.getContext("2d").drawImage(preview, 0, 0, brush.width, brush.height);
+      action.value = sample.action;
+      brushApply.dataset.painted = "true";
+      brushApply.disabled = false;
+      singleStatus.textContent = "Kiểm tra vùng gợi ý và thao tác trước khi áp dụng.";
+    } catch {
+      singleStatus.textContent = "Không đọc được vùng tô đã lưu.";
+    }
+  });
+  $("forget-corrections").addEventListener("click", () => {
+    if (!confirm("Xóa tất cả mẫu vùng tô trên trình duyệt này?")) return;
+    try {
+      forget();
+      recommended = undefined;
+      useCorrection.hidden = true;
+      singleStatus.textContent = "Đã xóa các mẫu vùng tô.";
+    } catch {
+      singleStatus.textContent = "Không xóa được mẫu trên trình duyệt này.";
+    }
+  });
+  brushApply.addEventListener("click", async () => {
+    if (!original || isBusy() || brushApply.disabled) return;
+    const source = original;
+    const previous = watermarkResult;
+    const mode = action.value;
+    const save = rememberCorrection.checked;
+    const snapshot = document.createElement("canvas");
+    snapshot.width = brush.width;
+    snapshot.height = brush.height;
+    snapshot.getContext("2d").drawImage(brush, 0, 0);
+    try {
+      const recovered = mode === "keep"
+        ? await restoreOriginal(source, previous, snapshot) : undefined;
+      const mask = await new Promise(resolve => snapshot.toBlob(resolve));
+      if (!mask) throw new Error("Không đọc được vùng tô.");
+      const encoded = await base64(mask, 512 * 1024);
+      if (original !== source || isBusy() || brushMode !== "watermark") return;
+      await runSingle(source, encoded, recovered);
+      if (save && original === source && watermarkResult && watermarkResult !== previous) {
+        try {
+          const count = remember(originalImage, snapshot, mode);
+          singleStatus.textContent += " Đã lưu mẫu trên máy này (" + count + ").";
+        } catch {
+          singleStatus.textContent += " Không lưu được mẫu. Kiểm tra dung lượng trình duyệt.";
+        }
+      }
     } catch (error) {
       singleStatus.textContent = error.message;
     }
-  }));
+  });
 
   $("crop-start").addEventListener("click", async () => {
     if (!fullResult || !await closeBrandSettings()) return;
