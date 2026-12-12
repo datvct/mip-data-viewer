@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", "12000000")
 
+import watermark_models
 import cv2
 import numpy as np
 
@@ -53,6 +54,8 @@ def restore(image, mask, engine, *, opencv_method=cv2.INPAINT_TELEA, timeout=120
     if engine == "opencv":
         return cv2.inpaint(image, mask, 3, opencv_method)
     if engine == "lama":
+        if (watermark_models.ROOT / "lama.onnx").is_file():
+            return watermark_models.complete(image, mask)
         from PIL import Image
 
         rgb = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
@@ -138,7 +141,9 @@ def restore_with_lama(image, mask):
     mask_input = cv2.resize(selected.astype(np.float32), size, interpolation=cv2.INTER_AREA)
     mask_input = (mask_input != 0).astype(np.uint8) * 255
     unavailable = unavailable_engines.get()
-    for candidate in ("lama", "iopaint"):
+    engines = processing_engines.get() or set()
+    candidates = ("lama",) if "yolo" in engines else ("lama", "iopaint")
+    for candidate in candidates:
         if unavailable is not None and candidate in unavailable:
             continue
         try:
@@ -836,9 +841,17 @@ def footer_mask(image, regions):
     return mask
 
 
-def restore_footer_hybrid(image, banner):
+def restore_footer_hybrid(image, banner, detections=None):
     result = image.copy()
-    if restore_translucent_strip(result, banner):
+    repair = np.zeros(image.shape[:2], np.uint8)
+    if restore_translucent_strip(result, banner, repair):
+        # Only extend confirmed letter strokes inside a detector proposal.
+        if detections is not None and repair.any():
+            extra = cv2.dilate(repair, np.ones((3, 3), np.uint8))
+            repair |= extra & detections & footer_mask(image, [banner])
+            candidate = restore_with_lama(result, repair)
+            if candidate is not None:
+                result = candidate
         record_engine("opencv")
         residues = footer_residues(image, result, banner)
         if residues:
@@ -1023,7 +1036,61 @@ def mark_template_residue(review, preview, template, scale):
         scores[max(0, y - h // 2):y + h // 2 + 1, max(0, x - w // 2):x + w // 2 + 1] = -1
 
 
+class WatermarkModelError(RuntimeError):
+    pass
+
+
+def refine_strokes(image, mask, detections):
+    """Include adjacent contrasting ink, never a whole YOLO rectangle."""
+    if mask is None or detections is None or not detections.any():
+        return mask
+    kernel = np.ones((3, 3), np.uint8)
+    nearby = cv2.dilate(mask, kernel) & detections
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    contrast = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel)
+    nearby[contrast < 12] = 0
+    return mask | nearby
+
+
+def complete_opencv_repair(original, restored, detections):
+    """Use LaMA on changed ink when a specialized OpenCV path did all repairs."""
+    delta = cv2.absdiff(original, restored).max(axis=2)
+    selected = (delta >= 24) | ((detections != 0) & (delta >= 8))
+    if not selected.any():
+        selected = delta > 0
+    if not selected.any():
+        return restored
+    candidate = restore_with_lama(restored, selected.astype(np.uint8) * 255)
+    if candidate is None:
+        return restored
+    # Retain measured colors where reconstruction disagrees with the surface.
+    difference = cv2.absdiff(restored, candidate).max(axis=2)
+    blend = selected & (difference <= 24)
+    result = restored.copy()
+    result[blend] = cv2.addWeighted(restored, .5, candidate, .5, 0)[blend]
+    return result
+
+
 def remove_watermark(image, template, engine="opencv", brush_mask=None):
+    if engine != "hybrid":
+        return process_watermark(image, template, engine, brush_mask, None)
+    try:
+        detections = watermark_models.detect(image)
+    except Exception as error:
+        raise WatermarkModelError("Không chạy được YOLO.") from error
+    used = {"yolo", "opencv"}
+    parent = processing_engines.get()
+    token = processing_engines.set(used)
+    try:
+        return process_watermark(image, template, engine, brush_mask, detections)
+    finally:
+        processing_engines.reset(token)
+        if parent is not None:
+            parent.update(used)
+
+
+def process_watermark(image, template, engine, brush_mask, detections):
+    original = image
     automatic = template is None and brush_mask is None
     promotion = corner_promotion_mask(image) if automatic else None
     promotion_overlap = None
@@ -1057,6 +1124,7 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
     else:
         # A clipped shape elsewhere in the photo may be a sign or part of a device.
         mask = edge_watermark_mask(image, require_margin=banner is not None)
+        mask = refine_strokes(image, mask, detections)
 
     if mask is None:
         restored = image.copy()
@@ -1101,12 +1169,16 @@ def remove_watermark(image, template, engine="opencv", brush_mask=None):
                 repair_translucent_footer(restored, banner)
                 record_engine("opencv")
             elif engine == "hybrid":
-                restored = restore_footer_hybrid(restored, banner)
+                restored = restore_footer_hybrid(restored, banner, detections)
             else:
                 restored = restore_masked(restored, footer_mask(image, [banner]), engine)
             border_overlays = True
     if mask is None and not border_overlays and not center_processed:
         return None, "none", None
+    if engine == "hybrid" and "lama" not in processing_engines.get():
+        restored = complete_opencv_repair(original, restored, detections)
+        if "lama" not in processing_engines.get() and np.any(original != restored):
+            raise WatermarkModelError("Không chạy được LaMA để phục hồi ảnh.")
     tiled_residue = None
     if tiled is not None:
         restored, tiled_residue = retry_tiled_light_residue(restored, *tiled)
@@ -1239,7 +1311,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/verify":
                 regions, status = verify_watermark_output(original, decode(payload["result"]))
                 return self.reply(200, review=regions, review_status=status)
-            engine = payload.get("engine", "opencv")
+            engine = payload.get("engine") or "hybrid"
             if engine not in ("opencv", "lama", "iopaint", "hybrid"):
                 raise ValueError("Công cụ xử lý ảnh không hợp lệ.")
             template = decode(payload["template"]) if payload.get("template") else None
@@ -1257,6 +1329,9 @@ class Handler(BaseHTTPRequestHandler):
                 output = encoded.tobytes()
         except (BrokenPipeError, ConnectionResetError):
             return
+        except WatermarkModelError as error:
+            logging.exception("Watermark processing failed")
+            return self.reply(503, json.dumps({"error": str(error)}).encode())
         except BackgroundEngineError as error:
             self.log_error("Background engine failed: %s", type(error.__cause__).__name__)
             return self.reply(503, json.dumps({"error": str(error)}).encode())

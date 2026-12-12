@@ -38,6 +38,7 @@ prepare_processor() {
   if [ "${IMAGE_PROCESSOR_WITHOUTBG:-0}" = 1 ]; then
     PIP_DISABLE_PIP_VERSION_CHECK=1 "$PY_ENV/bin/python" -m pip install -q -r "$IMAGE_DIR/requirements-withoutbg.txt"
   fi
+  "$PY_ENV/bin/python" "$IMAGE_DIR/watermark_models.py"
   export IMAGE_PROCESSOR_PORT=$IMAGE_PORT
 }
 

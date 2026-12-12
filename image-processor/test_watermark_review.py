@@ -328,6 +328,22 @@ class WatermarkReviewTests(unittest.TestCase):
         self.assertTrue(mask[366:, 340:].any())
         self.assertFalse(mask[:356].any())
 
+    def test_hybrid_limits_yolo_to_confirmed_footer_strokes(self):
+        image = np.zeros((100, 200, 3), np.uint8)
+        boxes = np.full(image.shape[:2], 255, np.uint8)
+
+        def recover(result, banner, repair):
+            repair[85, 150] = 255
+            return True
+
+        with (patch.object(server, "restore_translucent_strip", recover),
+              patch.object(server, "footer_residues", return_value=[]),
+              patch.object(server, "restore_with_lama", return_value=image) as lama):
+            server.restore_footer_hybrid(image, (100, 80, 200, 95), boxes)
+        mask = lama.call_args.args[1]
+        self.assertEqual(np.count_nonzero(mask), 9)
+        self.assertEqual(mask[85, 151], 255)
+
     def test_hybrid_only_copies_iopaint_pixels_in_the_mask(self):
         mask = self.original_mask != 0
 
@@ -336,7 +352,8 @@ class WatermarkReviewTests(unittest.TestCase):
             output = np.full_like(crop, 225)
             return BytesIO(cv2.imencode(".png", output)[1].tobytes())
 
-        with patch.object(server, "lama_model", side_effect=ImportError):
+        with (patch.object(server, "lama_model", side_effect=ImportError),
+              patch.object(server.watermark_models, "complete", side_effect=ImportError)):
             with patch.object(server, "urlopen", side_effect=inpaint) as iopaint:
                 cleaned = server.restore_masked(self.original, self.original_mask, "hybrid")
 

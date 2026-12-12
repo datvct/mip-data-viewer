@@ -14,7 +14,7 @@ from server import Handler
 CAPABILITIES = {
     "watermark": [
         {"id": "opencv", "label": "OpenCV (cục bộ)"},
-        {"id": "hybrid", "label": "Tự động · OpenCV + LaMa"},
+        {"id": "hybrid", "label": "Tự động · YOLO + OpenCV + LaMa"},
         {"id": "lama", "label": "LaMa qua Simple LaMa"},
         {"id": "iopaint", "label": "LaMa qua IOPaint"},
     ],
@@ -39,6 +39,10 @@ class ServiceHandler(Handler):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if os.environ.get("IMAGE_PROCESSOR_REQUIRE_WATERMARK_AI") == "1":
+        import watermark_models
+        watermark_models.check_ready()
+        logging.info("YOLO + LaMA ready (ONNX CPU)")
     if os.environ.get("IMAGE_PROCESSOR_PRELOAD_WITHOUTBG") == "1":
         try:
             withoutbg_model()

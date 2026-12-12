@@ -513,7 +513,7 @@ def flat_surface_extent(reference, origin, axis):
     return int(changes[0]) if len(changes) else reference.shape[1 - axis]
 
 
-def restore_translucent_strip(image, bounds):
+def restore_translucent_strip(image, bounds, repair=None):
     """Recover pixels visible through a translucent footer before inpainting."""
     left, top, right, bottom = bounds
     height, width = bottom - top, right - left
@@ -526,6 +526,21 @@ def restore_translucent_strip(image, bounds):
     view = image[top - margin:bottom + margin, left:right]
     if mirrored:
         view = view[:, ::-1]
+    if repair is not None:
+        repair = repair[top:bottom, left:right]
+        if mirrored:
+            repair = repair[:, ::-1]
+    if restore_stable_strip(image, bounds, view, margin, repair):
+        return True
+    context = (image[top:bottom, right:right + margin] if mirrored
+               else image[top:bottom, max(0, left - margin):left])
+    return restore_crossing_strip(view[margin:-margin], context, repair)
+
+
+def restore_stable_strip(image, bounds, view, margin, repair):
+    mirrored = bounds[0] == 0
+    height = len(view) - 2 * margin
+    width = view.shape[1]
     band = view.astype(np.float32)
     before = np.median(band[:margin], axis=0)
     after = np.median(band[-margin:], axis=0)
@@ -563,6 +578,8 @@ def restore_translucent_strip(image, bounds):
     )
     if not np.any(strokes):
         return False
+    if repair is not None:
+        repair[:, lead:] = strokes * 255
     if textured:
         # The letter strokes cross detailed surfaces. Interpolating entire rows
         # here stretches the product's texture along the height of the strip.
@@ -570,6 +587,95 @@ def restore_translucent_strip(image, bounds):
     else:
         view[margin:-margin, lead:] = fill_strip_letters(text_pixels, strokes)
     repair_footer_tile(image, bounds, lead, first, last, mirrored, textured=textured)
+    return True
+
+
+def restore_crossing_strip(view, context, repair):
+    """Estimate opacity across each seam when the strip crosses a product edge."""
+    pixels = view.astype(np.float32)
+    height, width = pixels.shape[:2]
+    if width < 2 * height:
+        return False
+    # JPEG spreads a seam over several rows, especially on pale surfaces.
+    offset = max(2, round(height * .035))
+    light = gray_values(pixels[:, height:])
+    steps = np.median(light[2 * offset:] - light[:-2 * offset], axis=1)
+    span = height // 4
+    first = int(np.argmax(steps[:span])) + offset
+    last = len(steps) - 1 - int(np.argmin(steps[-span:][::-1])) + offset
+    strength = min(steps[first - offset], -steps[last - offset])
+    if strength < 10 or last - first < .65 * height:
+        return False
+    # Pin each broad transition to its strongest individual row.
+    gradient = np.median(np.diff(light, axis=0), axis=1)
+    first += int(np.argmax(gradient[first-offset:first+offset])) - offset + 1
+    last += int(np.argmin(gradient[last-offset:last+offset])) - offset + 1
+    if first < offset or last + offset > height:
+        return False
+    outside = pixels[[first - offset, last + offset - 1], height:]
+    inside = pixels[[first + offset, last - offset - 1], height:]
+    fit = fit_overlay_samples(outside.reshape(-1, 3), inside.reshape(-1, 3))
+    if fit is None:
+        return False
+    gain, tint = fit
+    # Locate the tile boundary by the persistent color change across rows.
+    band = pixels[first:last]
+    changes = np.median(np.linalg.norm(np.diff(band, axis=1), axis=2), axis=0)
+    start = (last - first) // 2
+    stop = round((last - first) * 1.4)
+    lead = start + int(np.argmax(changes[start:stop])) + 1
+    if changes[lead - 1] < 20:
+        return False
+    restored = pixels.copy()
+    restored[first:last, lead:] = (band[:, lead:] - tint) / gain
+    restored = np.clip(np.rint(restored), 0, 255).astype(np.uint8)
+    strokes = strip_letter_mask(pixels, restored, None, first, last, use_chroma=True)
+    # Faint ink can be almost neutral after JPEG compression.
+    if gain > .6:
+        size = max(5, round(height * .22)) | 1
+        light = gray_values(pixels)
+        kernel = np.ones((size, size), np.uint8)
+        dark = cv2.morphologyEx(light, cv2.MORPH_CLOSE, kernel) - light
+        blue = pixels[:, :, 0] - pixels[:, :, 2]
+        ink = (dark > 9) & (blue > 2) & (light > 95)
+        ink[:first + height // 5] = False
+        ink[last - height // 5:] = False
+        strokes |= cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8))
+    if not strokes[:, lead:].any():
+        return False
+    strokes[:, :lead + 1] = 0
+    if repair is not None:
+        repair[:] = strokes * 255
+    for edge in (first, last):
+        strokes[edge - 1:edge + 1] = 1
+    repaired = cv2.inpaint(restored, strokes, 3, cv2.INPAINT_NS)
+    # A horizontal product edge can still be visible through the darker tile.
+    # Keep the two surfaces separate when filling the tile.
+    tile = gray_values(band[:, :lead])
+    profile = np.median(tile, axis=1)
+    jumps = np.diff(profile)
+    edge = offset + int(np.argmax(np.abs(jumps[offset:-offset]))) + 1
+    split = first + edge
+    rows = [0, height]
+    if abs(jumps[edge - 1]) > 24:
+        rows.insert(1, split)
+    tile_start = int(np.argmax(changes[:max(1, lead // 5)]))
+    if changes[tile_start] < 40:
+        tile_start = 0
+    strokes.fill(0)
+    strokes[first - 1:last + 1, tile_start:lead + 1] = 1
+    for y0, y1 in zip(rows, rows[1:]):
+        patch = cv2.inpaint(repaired[y0:y1], strokes[y0:y1], 3, cv2.INPAINT_NS)
+        repaired[y0:y1, :lead + 1] = patch[:, :lead + 1]
+    # Extend horizontal surfaces only where the two sides agree.
+    if context.shape[1]:
+        left = np.median(context, axis=1)
+        right = np.median(repaired[:, lead+3:lead+8], axis=1)
+        same = np.max(np.abs(left - right), axis=1) < 22
+        weights = np.linspace(0, 1, lead + 2)[:, None]
+        repaired[same, :lead+2] = (left[same, None] * (1 - weights)
+                                  + right[same, None] * weights)
+    view[:] = repaired
     return True
 
 
@@ -584,6 +690,10 @@ def fit_strip_opacity(pixels, before, after, stable, first, last):
         np.median(pixels[first + padding:first + 2 * padding, stable], axis=0),
         np.median(pixels[last - 2 * padding:last - padding, stable], axis=0),
     ))
+    return fit_overlay_samples(reference, observed)
+
+
+def fit_overlay_samples(reference, observed):
     for _ in range(3):
         centered = reference - reference.mean(axis=0)
         spread = np.sum(centered ** 2)

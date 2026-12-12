@@ -20,7 +20,9 @@ services:
       retries: 10
 
   image-processor:
-    build: ./image-processor
+    build:
+      context: ./image-processor
+      target: standard
     image: crawl-image-processor
     restart: unless-stopped
     expose:

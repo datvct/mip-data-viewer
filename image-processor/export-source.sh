@@ -13,7 +13,7 @@ import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 files = (
-    "server.py", "background.py", "contact_overlay.py", "repeated_watermark.py", "text_watermark.py", "image_review.py",
+    "server.py", "watermark_models.py", "background.py", "contact_overlay.py", "repeated_watermark.py", "text_watermark.py", "image_review.py",
     "standalone.py", "standalone-ui/index.html", "standalone-ui/app.js",
     "standalone-ui/style.css", "requirements.txt", "requirements-lama.txt", "requirements-withoutbg.txt",
     "README-standalone.md", "test_footer_banner.py", "test_watermark_review.py",
